@@ -25,6 +25,20 @@ int memcmp(const void *s1, const void *s2, size_t n) {
 
     return 0;
 }
+void *memmove(void *dest, const void *src, size_t n) {
+    char *d       = dest;
+    const char *s = src;
+    if (d < s)
+        while (n--)
+            *d++ = *s++;
+    else {
+        char *lasts = (char *)s + (n - 1);
+        char *lastd = d + (n - 1);
+        while (n--)
+            *lastd-- = *lasts--;
+    }
+    return dest;
+}
 
 int strlen(const char *s) {
     int i = 0;

@@ -41,6 +41,9 @@ BOTH
 - [X] Port as much as possible from 32bit so that both can use the same code
 - [X] Scheduler & task & syscall to common/ ?
 - [ ] Each core should have the same idle task, but each should create their own idle stack and frame.
+- [X] Graphics operations like draw_text, scroll, draw sprite moved to ring 3
+- [ ] Rename reaper to administrator clerk
+- [ ] Move exec as one of administrators opcodes.
 
 64BIT
 

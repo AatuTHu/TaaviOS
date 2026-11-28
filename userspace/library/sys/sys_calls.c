@@ -32,8 +32,8 @@ int sys_fs(const fs_params_pack *params) {
     return result;
 }
 
-int sys_ioctl(int operation, uintptr_t p1, uintptr_t p2) {
-    int result = -1;
+uintptr_t sys_ioctl(int operation, uintptr_t p1, uintptr_t p2) {
+    int result = 1;
     __asm__ __volatile__("int $0x80" : "=a"(result) : "a"(SYS_IOCTL), "b"(operation), "c"(p1), "d"(p2));
     return result;
 }

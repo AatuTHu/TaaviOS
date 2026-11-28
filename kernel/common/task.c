@@ -151,15 +151,6 @@ task_t *task_get(uint32_t index) {
     return task_table[index];
 }
 
-int task_has_dirty_buffer() {
-    for (int i = 0; i < MAX_TASKS; i++) {
-        if (program_windows[i] != NULL && program_windows[i]->dirty_flag == 1) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 #if defined(__i686__)
 /**
  * task_sync_kernel_entries_to_all_tasks - when you edit kernel page directory.

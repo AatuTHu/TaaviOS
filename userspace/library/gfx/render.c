@@ -1,4 +1,5 @@
 #include "render.h"
+#include "fb.h"
 #include "log.h"
 #include "malloc.h"
 #include "shared.h"
@@ -8,7 +9,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define DIMENSIONS_BUFFER_LEN 22
 #define DEFAULT_WINDOW_X 10
 #define DEFAULT_WINDOW_Y 10
 #define DEFAULT_WINDOW_WIDTH 300
@@ -16,6 +16,7 @@
 #define default_border_width 4
 
 gfx_region_t *gfx_regions[MAX_REGIONS];
+uintptr_t *pixaddr = NULL;
 
 /**
  * TaaviOS window manager
@@ -58,8 +59,6 @@ static void gfx_home_cursor(gfx_region_t *entry) {
  * Return: Result of sys_conwi || STATUS_ERROR.
  */
 int gfx_draw_borders(uint32_t region_id) {
-    gui_params_pack params;
-    memset(&params, 0, sizeof(params));
 
     gfx_region_t *entry = gfx_regions[region_id];
 
@@ -67,26 +66,29 @@ int gfx_draw_borders(uint32_t region_id) {
         return STATUS_ERROR;
     }
 
-    memset(&params, 0, sizeof(params));
-    params.opcode     = PAINT_WINDOW;
-    params.struct_key = entry->id;
+    gfx_region_t *parent = gfx_regions[PRIMARY_VIEWPORT_ID];
 
-    params.width      = entry->width;
-    params.height     = entry->height;
-    params.x          = entry->offset_x;
-    params.y          = entry->offset_y;
-    params.bg_color   = entry->border_color;
-
-    if (sys_conwi(&params) == STATUS_ERROR) {
+    if (parent == NULL) {
         return STATUS_ERROR;
     }
 
-    params.width    = entry->width - (entry->border_width * 2);
-    params.height   = entry->height - (entry->border_width * 2);
-    params.x        = entry->offset_x + entry->border_width;
-    params.y        = entry->offset_y + entry->border_width;
-    params.bg_color = entry->bg_color;
-    return sys_conwi(&params);
+    if (entry->width > parent->width || entry->height > parent->height ||
+        entry->offset_x >= parent->width || entry->offset_y >= parent->height || entry->offset_x + entry->width > parent->width ||
+        entry->offset_y + entry->height > parent->height || entry->width == 0 || entry->height == 0) {
+        LOG("[SYS_WI][PAINT_RECT]: Invalid window dimensions\n");
+        return STATUS_ERROR;
+    }
+
+    fb_fill_rect((uint32_t *)pixaddr, entry->offset_x, entry->offset_y, entry->width,
+                 entry->height, parent->width, parent->height, entry->border_color);
+
+    int width  = entry->width - (entry->border_width * 2);
+    int height = entry->height - (entry->border_width * 2);
+    int x      = entry->offset_x + entry->border_width;
+    int y      = entry->offset_y + entry->border_width;
+
+    return fb_fill_rect((uint32_t *)pixaddr, x, y, width,
+                        height, parent->width, parent->height, entry->bg_color);
 }
 
 /**
@@ -105,20 +107,30 @@ int gfx_draw_borders(uint32_t region_id) {
  *
  * Return: new viewport ID, or STATUS_ERROR.
  */
-int gfx_create_viewport(int x, int y, int w, int h, uint32_t fg_color, uint32_t bg_color) {
+int gfx_create_viewport(int x, int y, int w, int h) {
 
     gui_params_pack params;
     memset(&params, 0, sizeof(params));
-    params.opcode   = CREATE;
-    params.width    = w;
-    params.height   = h;
-    params.x        = x;
-    params.y        = y;
-    params.fg_color = fg_color;
-    params.bg_color = bg_color;
-    params.wfr      = true;
+    params.opcode  = CREATE;
+    params.width   = w;
+    params.height  = h;
+    params.x       = x;
+    params.y       = y;
+    params.wfr     = true;
 
-    return sys_conwi(&params);
+    int struct_key = sys_conwi(&params);
+
+    if (struct_key == STATUS_ERROR) {
+        return STATUS_ERROR;
+    }
+
+    pixaddr = (uintptr_t *)sys_ioctl(GET_PIXADDR, 0, 0);
+
+    if (pixaddr == 0) {
+        return STATUS_ERROR;
+    }
+
+    return struct_key;
 }
 
 /**
@@ -138,7 +150,6 @@ int gfx_create_viewport(int x, int y, int w, int h, uint32_t fg_color, uint32_t 
  */
 int gfx_resize_viewport(uint32_t region_id, int w, int h) {
 
-    char dimensions_buffer[DIMENSIONS_BUFFER_LEN];
     gfx_region_t *entry = gfx_regions[region_id];
 
     if (entry == NULL) {
@@ -147,15 +158,11 @@ int gfx_resize_viewport(uint32_t region_id, int w, int h) {
 
     gui_params_pack params;
     memset(&params, 0, sizeof(params));
-    params.opcode      = RESIZE;
-    params.struct_key  = entry->id;
-    params.width       = w;
-    params.height      = h;
-    params.fg_color    = entry->fg_color;
-    params.bg_color    = entry->bg_color;
-    params.buf         = dimensions_buffer;
-    params.buffer_size = DIMENSIONS_BUFFER_LEN;
-    params.wfr         = true;
+    params.opcode     = RESIZE;
+    params.struct_key = entry->id;
+    params.width      = w;
+    params.height     = h;
+    params.wfr        = true;
 
     if (sys_conwi(&params) == STATUS_ERROR) {
         LOG("Resize failed\n");
@@ -181,25 +188,15 @@ int gfx_resize_viewport(uint32_t region_id, int w, int h) {
  * Return: result of sys_conwi.
  */
 int gfx_clear_region(uint32_t region_id) {
-    gfx_region_t *entry = gfx_regions[region_id];
+    gfx_region_t *entry  = gfx_regions[region_id];
+    gfx_region_t *parent = gfx_regions[PRIMARY_VIEWPORT_ID];
 
     if (entry == NULL) {
         return STATUS_ERROR;
     }
 
-    gui_params_pack params;
-    memset(&params, 0, sizeof(params));
-
-    params.opcode     = PAINT_WINDOW;
-    params.struct_key = entry->id;
-    params.width      = entry->width;
-    params.height     = entry->height;
-    params.x          = entry->offset_x;
-    params.y          = entry->offset_y;
-    params.bg_color   = entry->bg_color;
-    params.fg_color   = entry->fg_color;
-
-    return sys_conwi(&params);
+    return fb_fill_rect((uint32_t *)pixaddr, entry->offset_x, entry->offset_y, entry->width,
+                        entry->height, parent->width, parent->height, entry->bg_color);
 }
 
 /**
@@ -261,10 +258,9 @@ int gfx_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint3
     params.height     = height;
     params.x          = x;
     params.y          = y;
-    params.bg_color   = color;
-    params.fg_color   = entry->fg_color;
 
-    return sys_conwi(&params);
+    return fb_fill_rect((uint32_t *)pixaddr, x, y, width,
+                        height, entry->width, entry->height, color);
 }
 
 /**
@@ -291,8 +287,6 @@ int gfx_move_viewport(uint32_t region_id, int x, int y) {
     params.struct_key = entry->id;
     params.x          = x;
     params.y          = y;
-    params.fg_color   = entry->fg_color;
-    params.bg_color   = entry->bg_color;
     params.wfr        = true;
 
     return sys_conwi(&params);
@@ -313,26 +307,27 @@ int gfx_move_viewport(uint32_t region_id, int x, int y) {
  *
  * Return: result of sys_conwi.
  */
-int gfx_draw_sprite(uint32_t region_id, int x, int y, int width, int height, uint32_t scale, uint32_t *sprite) {
-    gfx_region_t *entry = gfx_regions[region_id];
+int gfx_draw_sprite(int x, int y, int width, int height, uint32_t scale, uint32_t *sprite) {
+    gfx_region_t *entry = gfx_regions[PRIMARY_VIEWPORT_ID];
 
     if (entry == NULL) {
         return STATUS_ERROR;
     }
 
-    gui_params_pack params;
-    memset(&params, 0, sizeof(params));
-    params.opcode     = DRAW;
-    params.struct_key = entry->id;
-    params.width      = width;
-    params.height     = height;
-    params.x          = x;
-    params.y          = y;
-    params.scale      = scale;
-    params.pixels     = sprite;
-    params.fg_color   = entry->fg_color;
-    params.bg_color   = entry->bg_color;
-    return sys_conwi(&params);
+    for (int row = 0; row < height; row++) {
+        for (int col = 0; col < width; col++) {
+            uint32_t color = sprite[row * width + col];
+            if (color != TRANSPARENT) {
+                fb_fill_rect((uint32_t *)pixaddr,
+                             x + col * scale, y + row * scale,
+                             scale, scale,
+                             entry->width, entry->height,
+                             color);
+            }
+        }
+    }
+
+    return STATUS_OK;
 }
 
 /**
@@ -498,7 +493,7 @@ int gfx_init(void) {
     }
 
     int id = gfx_create_viewport(DEFAULT_WINDOW_X, DEFAULT_WINDOW_Y,
-                                 DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT, COLOR_WHITE, COLOR_BLACK);
+                                 DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
 
     if (id == STATUS_ERROR) {
         LOG("Creating the main viewport failed\n");

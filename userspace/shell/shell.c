@@ -67,7 +67,7 @@ static void command_caw(const char *target) {
         return;
     }
     int target_pid = atoi(target);
-    if (target_pid <= 0 || ch_act_window(target_pid) == -1) {
+    if (target_pid <= 0 || ch_act_window(target_pid) != 0) {
         print("Window change failed\n");
     }
 }
@@ -225,7 +225,7 @@ void exec_cmd(char *buf) {
 }
 
 int main(void) {
-    if (set_operator_task() == -1) {
+    if (set_operator_task() != 0) {
         print("Failed to set operator task\n");
         return 1;
     }

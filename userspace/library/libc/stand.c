@@ -320,7 +320,7 @@ int fread(int fd, char *buf, int buffer_size) {
     }
 
     sys_fs(params);
-    int read_size = (int)params->buffer_size > buffer_size ? buffer_size : params->buffer_size;
+    int read_size = (int)params->buffer_size > buffer_size ? buffer_size : (int)params->buffer_size;
 
     memcpy(buf, params->buf, read_size);
     free(params);

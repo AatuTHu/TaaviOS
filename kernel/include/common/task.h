@@ -38,13 +38,12 @@ typedef struct task_t {
 } task_t;
 
 typedef struct pixels_t {
-    uint32_t *pixels;
-    uint16_t owner_pid;
+    struct task_t *owner;
+    uint32_t pixel_size;
     uint16_t width;
     uint16_t height;
     uint16_t screen_x;
     uint16_t screen_y;
-    uint8_t dirty_flag;
 } pixels_t;
 
 extern pixels_t *program_windows[MAX_TASKS];
@@ -54,5 +53,4 @@ task_t *task_create(int reserved_pid, uintptr_t entry, uintptr_t heap_start, con
 task_t *task_get(uint32_t index);
 int task_destroy(task_t *task);
 void task_sync_kernel_entries_to_all_tasks();
-int task_has_dirty_buffer();
 #endif

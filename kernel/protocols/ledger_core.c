@@ -493,31 +493,6 @@ int ledger_add_gui_req(uint32_t caller_pid, const gui_params_pack *params) {
     new_request->y            = params->y;
     new_request->wfr          = params->wfr;
 
-    if (params->pixels != NULL) {
-        size_t pixel_bytes  = params->width * params->height * sizeof(uint32_t);
-        new_request->pixels = (uint32_t *)kmalloc(pixel_bytes);
-
-        if (new_request->pixels == NULL) {
-            kfree(new_request);
-            goto case_error;
-        }
-
-        memcpy(new_request->pixels, params->pixels, pixel_bytes);
-    }
-
-    if (params->buf != NULL) {
-        new_request->buf = (char *)kmalloc(params->buffer_size + 1);
-        if (new_request->buf == NULL) {
-            ERROR("[LEDGER][ADD_GUI_REQ]Could not allocate buffer for the message\n");
-            kfree(new_request);
-            scheduler_wake_task(caller_pid);
-            return STATUS_ERROR;
-        }
-        new_request->buffer_size = params->buffer_size;
-        memcpy(new_request->buf, params->buf, params->buffer_size);
-        new_request->buf[params->buffer_size] = '\0';
-    }
-
     // DEBUG_GUI_TASK("[LEDGER][ADD_GUI_REQUEST]: caller pid: %d\n", new_request->caller_pid);
     // DEBUG_GUI_TASK("[LEDGER][ADD_GUI_REQUEST]: clerkpid: %d\n", new_request->clerk_pid);
     // DEBUG_GUI_TASK("[LEDGER][ADD_GUI_REQUEST]: request_type: %d\n", new_request->request_type);

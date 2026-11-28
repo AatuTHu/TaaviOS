@@ -21,16 +21,10 @@
 
 #define FS_T_VIRT_CODE "SYS_INFO/TASKS"
 typedef struct {
-    char *buf;
-    uint32_t *pixels;
-    uint32_t buffer_size;
     uint32_t width;
     uint32_t height;
     uint32_t x;
     uint32_t y;
-    uint32_t fg_color;
-    uint32_t bg_color;
-    uint32_t scale;
     uint16_t struct_key;
     uint8_t opcode;
     bool wfr;
@@ -67,6 +61,7 @@ typedef enum {
     TEST,
     FS,
     GUI,
+    GET_PIXADDR,
 } operations_t;
 
 #define O_RDONLY 0x01
