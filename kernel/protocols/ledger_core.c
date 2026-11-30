@@ -86,10 +86,6 @@ int ledger_remove_request() {
                     kfree(q->table[i]->buf);
                 }
 
-                if (q->table[i]->pixels != NULL) {
-                    kfree(q->table[i]->pixels);
-                }
-
                 kfree(q->table[i]);
                 q->table[i] = NULL;
                 kill_count++;
@@ -491,6 +487,7 @@ int ledger_add_gui_req(uint32_t caller_pid, const gui_params_pack *params) {
     new_request->height       = params->height;
     new_request->x            = params->x;
     new_request->y            = params->y;
+    new_request->fps          = params->fps;
     new_request->wfr          = params->wfr;
 
     // DEBUG_GUI_TASK("[LEDGER][ADD_GUI_REQUEST]: caller pid: %d\n", new_request->caller_pid);

@@ -13,6 +13,7 @@
 #define DEFAULT_WINDOW_Y 10
 #define DEFAULT_WINDOW_WIDTH 300
 #define DEFAULT_WINDOW_HEIGHT 150
+#define DEFAULT_FPS 30
 #define default_border_width 4
 
 gfx_region_t *gfx_regions[MAX_REGIONS];
@@ -121,6 +122,16 @@ int gfx_create_viewport(int x, int y, int w, int h) {
     int struct_key = sys_conwi(&params);
 
     if (struct_key == STATUS_ERROR) {
+        return STATUS_ERROR;
+    }
+
+    params.struct_key = struct_key;
+    params.opcode     = FPS;
+    params.fps        = DEFAULT_FPS;
+    params.wfr        = true;
+
+    if (sys_conwi(&params) == STATUS_ERROR) {
+        LOG("Was unable to set default fps for the window\n");
         return STATUS_ERROR;
     }
 
@@ -252,7 +263,6 @@ int gfx_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint3
     if (height > max_h)
         height = max_h;
 
-    params.opcode     = PAINT_WINDOW;
     params.struct_key = entry->id;
     params.width      = width;
     params.height     = height;

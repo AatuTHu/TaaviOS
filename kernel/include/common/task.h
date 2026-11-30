@@ -37,16 +37,6 @@ typedef struct task_t {
     uint8_t task_mode;
 } task_t;
 
-typedef struct pixels_t {
-    struct task_t *owner;
-    uint32_t pixel_size;
-    uint16_t width;
-    uint16_t height;
-    uint16_t screen_x;
-    uint16_t screen_y;
-} pixels_t;
-
-extern pixels_t *program_windows[MAX_TASKS];
 extern task_t *task_table[MAX_TASKS];
 task_t *task_create(int reserved_pid, uintptr_t entry, uintptr_t heap_start, const char *name,
                     page_directory_t *page_dir, uint8_t task_mode);

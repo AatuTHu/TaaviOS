@@ -2,6 +2,7 @@
 #include "blankie.h"
 #include "boot_info.h"
 #include "config.h"
+#include "cpu.h"
 #include "fb.h"
 #include "hail_mary.h"
 #include "klog.h"
@@ -27,6 +28,7 @@
 
 static uint32_t bg_color       = 0;
 static int hail_mary_act_count = 0;
+static pixels_t *program_windows[MAX_TASKS];
 
 /**
  * copy_pixels
@@ -92,15 +94,21 @@ static int copy_pixels_to_screen(pixels_t *entry) {
             return STATUS_ERROR;
         }
     }
-
+    // DEBUG_GUI_TASK("[SCHEDULER][SWITCH]: Core %d updated window at tick count: %d\n", this_core()->processor_id, this_core()->ticks);
     return STATUS_OK;
 }
 static int gui_flush_pixels() {
 
     for (int i = 0; i < MAX_TASKS; i++) {
-        if (program_windows[i] != NULL) {
-            // DEBUG_GUI_TASK("[GUI][FLUSH]: Dirty buffer found\n");
-            copy_pixels_to_screen(program_windows[i]);
+        pixels_t *window = program_windows[i];
+        if (window != NULL) {
+
+            // DEBUG_GUI_TASK("[GUI_TASK][FLUSH]: %s last update %d and interval %d\n", window->owner->name, window->last_updated, window->update_interval);
+            if (++window->last_updated == window->update_interval) {
+                // DEBUG_GUI_TASK("[GUI][FLUSH]: Dirty buffer found\n");
+                copy_pixels_to_screen(window);
+                window->last_updated = 0;
+            }
         }
     }
 
@@ -210,14 +218,16 @@ static int gui_create_window_entry(request_table *req) {
     }
 
     DEBUG_GUI_TASK("[GUI_TASK][CREATE_WINDOW]: Slot and memory allocated, setting values\n");
-    entry->owner         = caller;
-    entry->width         = req->width;
-    entry->height        = req->height;
-    entry->screen_x      = req->x;
-    entry->screen_y      = req->y;
+    entry->owner           = caller;
+    entry->width           = req->width;
+    entry->height          = req->height;
+    entry->screen_x        = req->x;
+    entry->screen_y        = req->y;
+    entry->last_updated    = 0;
+    entry->update_interval = 1;
 
-    uint32_t pixels_size = entry->width * entry->height * 4;
-    pixels_size          = (pixels_size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    uint32_t pixels_size   = entry->width * entry->height * 4;
+    pixels_size            = (pixels_size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
 
     if (vmm_alloc(caller->page_dir, caller->pixaddr, pixels_size, PAGE_USER_RW) == STATUS_ERROR) {
         ERROR("[GUI_TASK][CREATE_WINDOW]: Failed to allocate space for tasks pixels\n");
@@ -308,6 +318,48 @@ static int gui_move_window(const request_table *req) {
     return copy_pixels_to_screen(entry);
 }
 
+/**
+ * gui_set_window_update_rate - used to set at what rate the gui updates target window.
+ * @reg: hold request metadata
+ *
+ * Description:
+ * This function takes in the fps given from userspace and calculates how many ticks there has to be
+ * between updating. First if the request fps or the milliseconds between 0x40 interrupt is 0 then the update
+ * interval is every tick. Else we have to calculate how many frames per ms by dividing 1000 with
+ * fps. Then we calculate the ticks that need to happen between updates. We can do taht by dividing
+ * ms by two and adding it to frames per millisecond and divide that by the ms.
+ *
+ * Context: Why was it made, when to call it.
+ * Return: STATUS_OK || STATUS_ERROR.
+ */
+int gui_set_window_update_rate(request_table *req) {
+    pixels_t *entry = program_windows[req->struct_key];
+
+    if (entry == NULL || req == NULL) {
+        return STATUS_ERROR;
+    }
+
+    if (entry->owner->pid != req->caller_pid) {
+        ERROR("[GUI_TASK] Caller tried to access somebody elses window.\n");
+        return STATUS_ERROR;
+    }
+
+    DEBUG_GUI_TASK("[GUI_TASK][SET_FPS]: Requested fps: %d\n", req->fps);
+    uint32_t ms = this_core()->core_interrupt_interval;
+    if (req->fps == 0 || ms == 0) {
+        entry->update_interval = 1;
+    } else {
+        uint32_t fpms          = 1000 / req->fps;
+        uint32_t ticks         = (fpms + (ms / 2)) / ms;
+
+        entry->update_interval = ticks == 0 ? 1 : ticks;
+    }
+
+    DEBUG_GUI_TASK("[GUI_TASK][SET_FPS]: Update interval for task %s is %d ticks\n", entry->owner->name, entry->update_interval);
+
+    return STATUS_OK;
+}
+
 static void gui_handle_request(request_table *req) {
     task_t *gui_task = task_get(gui_clerk_pid);
 
@@ -327,6 +379,9 @@ static void gui_handle_request(request_table *req) {
     case FREE:
         req->status = (gui_delete_window(req->target_pid) == STATUS_OK) ? COMPLETE : FAILED;
         break;
+    case FPS:
+        req->status = (gui_set_window_update_rate(req) == STATUS_OK) ? COMPLETE : FAILED;
+        break;
     default:
         req->status = FAILED;
         break;
@@ -343,14 +398,13 @@ static void gui_handle_request(request_table *req) {
 
 void gui_task_loop() {
     while (1) {
+        gui_flush_pixels();
 
         request_table *req = ledger_fetch_next_req(gui_clerk_pid);
         if (req != NULL) {
             if (req->status == PENDING || req->status == IN_PROGRESS) {
                 gui_handle_request(req);
             }
-        } else {
-            gui_flush_pixels();
         }
 
         blankie_activate(gui_clerk_pid);

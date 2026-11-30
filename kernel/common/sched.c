@@ -217,6 +217,8 @@ static uintptr_t scheduler_switch(struct registers *r) {
         tss_set_kernel_stack(next->kernel_stack);
     }
 
+    // DEBUG_SCHED("[SCHEDULER][SWITCH]: Core %d picked task %s at tick count: %d\n", this_core()->processor_id, next->name, this_core()->ticks);
+
     return next->interrupt_frame;
 }
 

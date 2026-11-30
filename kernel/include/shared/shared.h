@@ -27,6 +27,7 @@ typedef struct {
     uint32_t y;
     uint16_t struct_key;
     uint8_t opcode;
+    uint8_t fps;
     bool wfr;
 } gui_params_pack;
 
@@ -41,7 +42,6 @@ typedef struct {
 
 typedef enum {
     WRITE,
-    WRITE_AT,
     READ,
     UPDATE,
     DELETE,
@@ -51,9 +51,7 @@ typedef enum {
     CREATE,
     FIND,
     LIST,
-    PAINT_WINDOW,
     MOVE,
-    DRAW,
     SET_OPERATOR,
     CH_ACT_W, // change keyboard focus operation.
     SCROLL_DOWN,
@@ -62,6 +60,7 @@ typedef enum {
     FS,
     GUI,
     GET_PIXADDR,
+    FPS,
 } operations_t;
 
 #define O_RDONLY 0x01

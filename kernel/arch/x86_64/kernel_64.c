@@ -25,7 +25,6 @@
 #include "smp.h"
 #include "syscall.h"
 #include "task.h"
-#include "tss.h"
 #include "vmm.h"
 #include <stdint.h>
 
@@ -295,7 +294,7 @@ void kmain() {
 
     scheduler_init();
 
-    lapic_timer_start_periodic(10);
+    lapic_timer_start_periodic(LAPIC_INTRERRUPT_INTERVAL);
     _set_scheduler_on();
     this_core()->sched.current_pid = this_core()->sched.idle_pid;
     scheduler_yield(NULL);

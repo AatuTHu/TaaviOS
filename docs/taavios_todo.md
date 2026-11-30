@@ -44,6 +44,7 @@ BOTH
 - [X] Graphics operations like draw_text, scroll, draw sprite moved to ring 3
 - [ ] Rename reaper to administrator clerk
 - [ ] Move exec as one of administrators opcodes.
+- [X] Gui opcode to set refresh rate for program window.
 
 64BIT
 

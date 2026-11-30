@@ -43,6 +43,7 @@
 #define ACPI_MAX_CPUS 64
 #define ACPI_MAX_IOAPICS 8
 #define ACPI_MAX_ISOS 16
+#define LAPIC_INTRERRUPT_INTERVAL 10
 
 #if defined(__x86_64__)
 #define HEAP_MAX_SIZE (1ULL << 30)
