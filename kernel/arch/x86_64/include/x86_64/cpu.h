@@ -9,7 +9,6 @@
 
 struct sched_info {
     int current_pid;
-    int prev_pid;
     int idle_pid;
     int high_prio_pick_count;
     uint8_t scheduler_on;

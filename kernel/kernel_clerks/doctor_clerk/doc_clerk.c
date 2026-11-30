@@ -31,7 +31,6 @@ static void print_system_status() {
         cores->online == 1 ? DEBUG_DOC("Online\n") : DEBUG_DOC("Offline \n");
 
         DEBUG_DOC("[DOC][PRINT_SYSTEM_STATUS]: - current pid: %d \n", core.sched.current_pid);
-        DEBUG_DOC("[DOC][PRINT_SYSTEM_STATUS]: - prev pid: %d\n", core.sched.prev_pid);
     }
 
     int mem = pmm_get_free_pages();

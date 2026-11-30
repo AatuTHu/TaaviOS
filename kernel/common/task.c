@@ -21,14 +21,14 @@ static void task_fill_context(task_t *task, uintptr_t entry) {
     task->context.rip = entry; // Begining of the task like the main function
     task->context.rsp = task->task_mode == USER_TASK
                             ? USER_STACK_TOP + USER_STACK_SIZE
-                            : task->kernel_stack; // stack pointer?
-    task->context.rbp = 0;                        // stack bottom. Same as top in the begining. No
+                            : task->kernel_stack;
+    task->context.rbp = 0;
 #else
     task->context.eip     = entry; // Begining of the task like the main function
     task->context.useresp = task->task_mode == USER_TASK
                                 ? USER_STACK_TOP + USER_STACK_SIZE
-                                : task->kernel_stack; // stack pointer?
-    task->context.ebp     = task->context.useresp;    // stack bottom. Same as top in the begining. No
+                                : task->kernel_stack;
+    task->context.ebp     = task->context.useresp;
     task->context.esp     = task->context.useresp;
 
 #endif
@@ -38,6 +38,35 @@ static void task_fill_context(task_t *task, uintptr_t entry) {
     task->context.eflags = EFLAGS_DEFAULT;
 }
 
+/**
+ * task_create - when creating something that the scheduler can run.
+ * @reserved_pid: explaines below.
+ * @entry:  entry address of the task. Where to start running excecution.
+ * @heap_start: first free address after the program header.
+ * @name: -
+ * @page_dir: page_dir that contains the program. Loaded by elf
+ * @task_mode: specifies is the task is a kernel task or a userspace task.
+ *
+ * Description:
+ * First we see that the page_dir is provided and then we either find a slot form the task table
+ * that is not yet used the slot index will also be the pid. Or we use the reserved_pid as pid and
+ * index to the table.
+ *
+ * After that we reserve heap memory for the task and then allocate a user stack
+ * for it if is a user task. User task means that the task runs in ring 3. Kernel task means that
+ * the task runs in ring 0 so it does not need a userstack. After that we allocate a kernel stack for the task.
+ *
+ * Then because we want to at some point allocate a pixel buffer region to the page
+ * directory we move the heap start addr forward by a size of 1920*1080*bps. This way dont have to
+ * move the heap when resizing the pixel buffer.
+ *
+ * then we set the basics. Kernel tasks start with a state of sleeping because that is their natural
+ * state. We use sleeping so that they can be distinquised from userspace blocked.
+ *
+ *
+ * Context: Why was it made, when to call it.
+ * Return: STATUS_OK || STATUS_ERROR.
+ */
 task_t *__task_create(int reserved_pid, uint64_t entry, uint64_t heap_start, const char *name,
                       page_directory_t *page_dir, uint8_t task_mode) {
 
@@ -102,7 +131,6 @@ task_t *__task_create(int reserved_pid, uint64_t entry, uint64_t heap_start, con
     task->heap_start                 = heap_addr;
     task->heap_end                   = task->heap_start;
     task->pixaddr                    = pixaddr;
-    task->context.eflags             = EFLAGS_DEFAULT;
     task->task_mode                  = task_mode; // can be usefull later? itwas t: Aatu - 21.6.2026
 
     task_fill_context(task, entry);
@@ -112,14 +140,18 @@ task_t *__task_create(int reserved_pid, uint64_t entry, uint64_t heap_start, con
     return task;
 }
 
-task_t *task_create(int reserved_pid, uintptr_t entry, uintptr_t heap_start, const char *name,
-                    page_directory_t *page_dir, uint8_t task_mode) {
-    uintptr_t flags = spin_lock_disable_all_intr(&task_lock);
-    task_t *task    = __task_create(reserved_pid, entry, heap_start, name, page_dir, task_mode);
-    spin_unlock_restore_all_intr(&task_lock, flags);
-    return task;
-}
-
+/**
+ * task_destroy - Used to complitery tear down the task.
+ * @task: pointer to the task struct.
+ *
+ * Description:
+ * First if the task is userspace task we give the pointer to the page directory to the function
+ * vmm_free_user_space that frees all the reserved pages it was using. After that we do the same for
+ * the kernel stack of the task and finally free the task itself also. Nulling from task_table is
+ * left for the reaper.
+ *
+ * Return: STATUS_OK || STATUS_ERROR.
+ */
 int task_destroy(task_t *task) {
     if (task == NULL) {
         return STATUS_ERROR;
@@ -141,6 +173,15 @@ int task_destroy(task_t *task) {
     kfree(task);
     DEBUG_TASK("[TASK]: Task destroyed\n");
     return STATUS_OK;
+}
+
+// lock
+task_t *task_create(int reserved_pid, uintptr_t entry, uintptr_t heap_start, const char *name,
+                    page_directory_t *page_dir, uint8_t task_mode) {
+    uintptr_t flags = spin_lock_disable_all_intr(&task_lock);
+    task_t *task    = __task_create(reserved_pid, entry, heap_start, name, page_dir, task_mode);
+    spin_unlock_restore_all_intr(&task_lock, flags);
+    return task;
 }
 
 task_t *task_get(uint32_t index) {

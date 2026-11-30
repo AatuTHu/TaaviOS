@@ -81,13 +81,19 @@ static void scheduler_check_clerks() {
     }
 }
 
-static int __scheduler_search_by_priority(uint8_t priority, int *out_pid, uint32_t starting_pos) {
-    for (int i = starting_pos; i <= MAX_TASKS; i++) {
+// __scheduler_search_by_priority
+// @priority: task has to have this priority.
+// @out_pid: -
+//
+// This one here uses a special tech called modulo math to find a potential candidate
+// to be accepted as the next task to be ran on this specific core the task has to not be on any
+// core, is not an idle task and its priority is what is searched and finally its state has to be ready.
+static int __scheduler_search_by_priority(uint8_t priority, int *out_pid) {
+    for (int i = 0; i <= MAX_TASKS; i++) {
         int next_idx           = (this_core()->sched.current_pid + i) % MAX_TASKS;
         task_t *candidate_task = task_get(next_idx);
         if (candidate_task != NULL && candidate_task->on_core == 0 && candidate_task->is_idle != 1 &&
             candidate_task->priority == priority && candidate_task->state == TASK_READY) {
-
             candidate_task->state = TASK_RUNNING;
             *out_pid              = next_idx;
             return STATUS_OK;
@@ -96,31 +102,35 @@ static int __scheduler_search_by_priority(uint8_t priority, int *out_pid, uint32
     return STATUS_ERROR;
 }
 
+// Searches for next task to run
+//
+//  First we look for a highest priority tasks. But we can only run high prios 3 times in a row
+//  otherwise normal priority tasks might starve.
+//  Secondly we look for normal tasks
+//  Thirdy: because we did not find normal prio tasks we look again for high priorities
+//  Fourth: Finally look for low prio tasks.
+//
+//
 static int scheduler_find_next_task() {
 
     int next_idx = -1;
     if (this_core()->sched.high_prio_pick_count < HIGH_PRIORITY_PICK_LIMIT &&
-        __scheduler_search_by_priority(PRIORITY_HIGH, &next_idx, 1) == STATUS_OK) {
+        __scheduler_search_by_priority(PRIORITY_HIGH, &next_idx) == STATUS_OK) {
         this_core()->sched.high_prio_pick_count++;
         return next_idx;
     }
 
-    if (__scheduler_search_by_priority(PRIORITY_NORMAL, &next_idx, 1) == STATUS_OK) {
+    if (__scheduler_search_by_priority(PRIORITY_NORMAL, &next_idx) == STATUS_OK) {
         this_core()->sched.high_prio_pick_count = 0;
         return next_idx;
     }
 
-    if (__scheduler_search_by_priority(PRIORITY_HIGH, &next_idx, 0) == STATUS_OK) {
+    if (__scheduler_search_by_priority(PRIORITY_HIGH, &next_idx) == STATUS_OK) {
         this_core()->sched.high_prio_pick_count = 1;
         return next_idx;
     }
 
-    if (__scheduler_search_by_priority(PRIORITY_NORMAL, &next_idx, 0) == STATUS_OK) {
-        this_core()->sched.high_prio_pick_count = 0;
-        return next_idx;
-    }
-
-    if (__scheduler_search_by_priority(PRIORITY_LOW, &next_idx, 1) == STATUS_OK) {
+    if (__scheduler_search_by_priority(PRIORITY_LOW, &next_idx) == STATUS_OK) {
         this_core()->sched.high_prio_pick_count = 0;
         return next_idx;
     }
@@ -159,18 +169,17 @@ static void scheduler_init_frame(task_t *t) {
     t->interrupt_frame = (uintptr_t)frame;
 }
 
-// The core switching logic, shared by both
+/* scheduler_switch - context switcher
+ *
+ * At first we save the context of the current tasks that the core was running. Then we look if any
+ * of the clerks needs to be awoken for servicing because there is a chance that a clerk went to
+ * sleep around the same time that a tasks submitted a request. Then we search for the next task and
+ * if found and it is not the same as was currently being used we switch to its page directory and
+ * to tis kernel stack. If it was the same task we skip that part. If no task is found during search
+ * the core defaults in to running its idle task.
+ *
+ */
 static uintptr_t scheduler_switch(struct registers *r) {
-
-    task_t *prev = task_get(this_core()->sched.prev_pid);
-    if (prev != NULL) {
-        // DEBUG_SCHED("[SCHEDULER][SWITCH]: Cpu %d Saving prev task %s - pid: %d\n", this_core()->sched.processor_id, prev->name, prev->pid);
-        prev->on_core = 0;
-        if (prev->state == TASK_RUNNING && !prev->is_idle) {
-            prev->state = TASK_READY;
-        }
-        this_core()->sched.prev_pid = -1;
-    }
 
     task_t *current = task_get(this_core()->sched.current_pid);
     if (current != NULL && current->started && current->state != TASK_DEAD && current->state != TASK_SLEEPING) {
@@ -198,7 +207,6 @@ static uintptr_t scheduler_switch(struct registers *r) {
 
     if (next_pid != this_core()->sched.current_pid) {
         // DEBUG_SCHED("[SCHEDULER][SWITCH]: Cpu %d running next task %s - pid: %d\n", this_core()->sched.processor_id, next->name, next->pid);
-        this_core()->sched.prev_pid    = this_core()->sched.current_pid;
         this_core()->sched.current_pid = next_pid;
 
         if (next->task_mode == USER_TASK) {
@@ -215,6 +223,10 @@ static uintptr_t scheduler_switch(struct registers *r) {
         }
 
         tss_set_kernel_stack(next->kernel_stack);
+        if (current->state == TASK_RUNNING && !current->is_idle) {
+            current->state = TASK_READY;
+        }
+        current->on_core = 0;
     }
 
     // DEBUG_SCHED("[SCHEDULER][SWITCH]: Core %d picked task %s at tick count: %d\n", this_core()->processor_id, next->name, this_core()->ticks);
@@ -245,10 +257,20 @@ uintptr_t scheduler_tick(struct registers *r) {
 }
 */
 
-/*
- * HELPER FUNCTIONS
+/* scheduler_remove_task - This start the task killing.
+ * @target_pid: -
+ *
+ * Description:
+ * This functions start the task destroy chain. First it checks that the target_pid provides an
+ * actual task to be destroyed. Then it checks that the task is not idle task. Then comes the check
+ * for if the task is currently still running on some core we would not want to kill a task that
+ * some one is using. Then we check that none of the cpus are holding the targets page directory
+ * anymore. After that we switch to kernel page directory, null the index where the target was on
+ * task_table and complitely tear down it.
+ *
+ *
+ *
  */
-
 int scheduler_remove_task(uint32_t target_pid) {
     //  DEBUG_SCHED("[SCHEDULER][REMOVE]: Searching for a dead task\n");
 
@@ -305,6 +327,10 @@ int scheduler_remove_task(uint32_t target_pid) {
     DEBUG_SCHED("[SCHEDULER][REMOVE]: Task removed\n");
     return STATUS_OK;
 }
+
+/*
+ * HELPER FUNCTIONS
+ */
 
 task_t *scheduler_get_current_task() {
     if (this_core()->sched.current_pid == -1) {
@@ -412,6 +438,5 @@ void scheduler_init() {
     DEBUG_SCHED("[SCHEDULER] SCHEDULER INITIALIZED\n");
     this_core()->sched.scheduler_on         = 0;
     this_core()->sched.current_pid          = -1;
-    this_core()->sched.prev_pid             = -1;
     this_core()->sched.high_prio_pick_count = 0;
 }

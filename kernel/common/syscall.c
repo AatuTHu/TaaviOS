@@ -39,6 +39,9 @@ static inline void collect_params(struct registers *r, uintptr_t *p1, uintptr_t 
 #endif
 }
 
+/**
+ * helper func used by both sys_ill and sys_exit
+ */
 static int signal_clerks_to_release_memory(uint16_t caller_pid, uint16_t target_pid) {
     DEBUG_SYSCALL("[SIG_RELEASE_MEMORY]: Requesting fs_task release allocated memory\n");
     ledger_add_general_req(caller_pid, fs_clerk_pid, target_pid, FREE, false);
@@ -79,10 +82,9 @@ static int change_keyboard_focus(uint16_t target_pid) {
 /**
  * scan_kb_buffer - scans chars from kb buffer to given buffer.
  *
- *
  * Return: STAUS_ERROR || BUFFER.
  */
-static intptr_t scan_kb_buffer(struct registers *r, char *buf) {
+static inline intptr_t scan_kb_buffer(struct registers *r, char *buf) {
 
     int nread = 0;
     while ((nread = keyboard_read_from_buffer((char *)buf, this_core()->sched.current_pid)) == 0) {
@@ -124,6 +126,14 @@ static intptr_t sys_exit(struct registers *r) {
     return STATUS_OK;
 }
 
+/**
+ * sys_write.
+ *
+ * Description:
+ * Depending on opcode this writes to vga text memory or to host machine shell. Mainly used as a debugger
+ *
+ * Return: STATUS_OK.
+ */
 static intptr_t sys_write(struct registers *r) {
     uintptr_t opcode = 0, buf = 0;
     collect_params(r, &opcode, &buf, NULL);
@@ -147,6 +157,16 @@ static intptr_t sys_getpid(struct registers *r) {
     return this_core()->sched.current_pid;
 }
 
+/**
+ * sys_write.
+ *
+ * Description:
+ * This functions is used to increase the heap memory area in the callers page directory. The caller
+ * specifies the size it wants and that is then aligned to be page sized and then mapped. If the
+ * size is 0 it means that the caller wants to know its current heap_end
+ *
+ * Return: 0 or current heap_end or the new heap_end.
+ */
 static intptr_t sys_sbrk(struct registers *r) {
     DEBUG_SYSCALL("[SYSCALL][SYS_SBRK]\n");
 
@@ -247,6 +267,16 @@ static intptr_t sys_yield(struct registers *r) {
     return STATUS_OK;
 }
 
+/**
+ * sys_kill - used to kill another task.
+ *
+ * Description:
+ * This functions is used to kill another task. It checks that the target is not a clerk or that the
+ * target is not already dead. If non of those checks are true then it procedes to send a signal for
+ * all clerks to delete entries that the target owns.
+ *
+ * Return: STAUS_ERROR || value from signal_clerks_to_release_memory.
+ */
 static intptr_t sys_kill(struct registers *r) {
     uintptr_t target_pid = 0;
     collect_params(r, &target_pid, NULL, NULL);
@@ -263,7 +293,7 @@ static intptr_t sys_kill(struct registers *r) {
 
     task_t *target_task = task_get(target_pid);
 
-    if (target_task == NULL || target_task->pid < CLERK_COUNT) {
+    if (target_task == NULL || target_task->pid < CLERK_COUNT || target_task->state == TASK_DEAD) {
         return STATUS_ERROR;
     }
 
@@ -271,6 +301,14 @@ static intptr_t sys_kill(struct registers *r) {
     return signal_clerks_to_release_memory(this_core()->sched.current_pid, target_task->pid);
 }
 
+/**
+ * sys_ioctl.
+ *
+ * Description:
+ * This is where a task from userspace comes with an operation that does not require clerk.
+ *
+ * Return: STATUS_OK || STATUS_ERROR.
+ */
 static intptr_t sys_ioctl(struct registers *r) {
     uintptr_t opcode = 0, p1 = 0, p2; // value for could be a sub opcode for ledger or a pid for kbd;
     collect_params(r, &opcode, &p1, &p2);
@@ -309,6 +347,14 @@ static intptr_t sys_ioctl(struct registers *r) {
     return STATUS_ERROR;
 }
 
+/**
+ * sys_filesystem.
+ *
+ * Description:
+ * This is where a task from userspace leave its request to fs, waits for response and returns
+ *
+ * Return: STATUS_OK || STATUS_ERROR.
+ */
 static intptr_t sys_filesystem(struct registers *r) {
 #if defined(__x86_64__)
     fs_params_pack *params = (fs_params_pack *)r->rbx;
@@ -329,11 +375,10 @@ static intptr_t sys_filesystem(struct registers *r) {
 }
 
 /**
- * sys_configure_window - When userspace task wants to make changes to their window.
+ * sys_window - When userspace task wants to make changes to their window.
  *
  * Description:
- * This function takes in pack of params. They contain opcode and values (for example width/height
- * x/y) the caller is giving to gui. Gui then complites request and caller collects the results
+ * This is where a task from userspace leave its request to qui, waits for response and returns
  *
  * Return: STATUS_OK || STATUS_ERROR.
  */

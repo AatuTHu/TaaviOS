@@ -385,12 +385,7 @@ int ledger_add_general_req(uint32_t caller_pid, uint32_t clerk_pid, uint32_t tar
 /**
  * ledger_add_fs_req - makes a new entry req.
  * @caller_pid:  pid of the task making the request
- * @type:        operation type (READ, WRITE, OPEN, ...)
- * @fd:          file descriptor (ignored for OPEN/CREATE/FIND)
- * @path:        path string, used for OPEN/CREATE/FIND
- * @buf:         data buffer, used for WRITE
- * @buffer_size: size of buf / requested size
- * @flags:       open/access flags
+ * @params: hold params carried over from userspace
  *
  * Description:
  * Validates parameters, allocates a new request_table entry, places it in
@@ -459,7 +454,7 @@ case_error:
  * @params: paced set of params used to make the request
  *
  * Description:
- * Validates paramss, allocates a new request_table entry, places it in
+ * Validates params, allocates a new request_table entry, places it in
  * the correct clerk's queue and wakes that clerk.
  *
  * Return: STATUS_OK on success, STATUS_ERROR on failure.
