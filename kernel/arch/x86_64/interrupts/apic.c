@@ -87,18 +87,20 @@ static int lapic_timer_calibrate(void) {
     uint32_t elapsed   = 0xFFFFFFFF - current;
 
     lapic_ticks_per_ms = elapsed / 50;
-    DEBUG_KERNEL("[LAPIC][TIMER_CALIBRATE]: LAPIC calibrated. LAPIC ticks per ms: %d\n", elapsed, lapic_ticks_per_ms);
+    DEBUG_KERNEL("[LAPIC][TIMER_CALIBRATE]: LAPIC calibrated. LAPIC ticks per ms: %d\n", lapic_ticks_per_ms);
 
     return elapsed == 0 ? 0 : lapic_ticks_per_ms;
 }
 
 /**
- * lapic_timer_start_periodic - Starts the Local APIC timer in periodic mode.
- * @ms: The interval in milliseconds between timer ticks.
+ * lapic_timer_start_periodic - Starts interrupting every given millisecond.
+ * @ms: Given ms on when interrupt should happen.
  *
  * Description:
- * Configures and starts the Local APIC timer to generate interrupts
- * periodically at the specified millisecond rate.
+ * This function sets the local apics clock to be divided by 16 so that there is more time between interrupts.
+ * Then enables its periodic mode and that when the periodic interrupt fires it fires the specified
+ * vector 0x40. This vector drives the kernel forward. (It goes to scheduler eventualy). After this
+ * we specifie how many ticks there need to be between the interrupt.
  *
  * Return: STATUS_OK on success, or STATUS_ERROR if the timer is uncalibrated.
  */
@@ -112,8 +114,9 @@ int lapic_timer_start_periodic(uint32_t ms) {
 
     lapic_write(LAPIC_REG_LVT_TIMER, LAPIC_LVT_PERIODIC | LAPIC_TIMER_VECTOR);
 
-    int initial_count = lapic_ticks_per_ms * ms;
-    lapic_write(LAPIC_REG_TIMER_INIT, initial_count);
+    uint64_t ticks_between_interrupts    = lapic_ticks_per_ms * ms;
+    this_core()->core_interrupt_interval = ms;
+    lapic_write(LAPIC_REG_TIMER_INIT, ticks_between_interrupts);
     DEBUG_KERNEL("[LAPIC][TIMER]: Timer started\n");
     return STATUS_OK;
 }

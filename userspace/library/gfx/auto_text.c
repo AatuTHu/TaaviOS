@@ -1,10 +1,9 @@
+#include "fb.h"
 #include "font.h"
 #include "log.h"
 #include "render.h"
-#include "shared.h"
 #include "stand.h"
 #include "string.h"
-#include "sys_calls.h"
 #include <stdint.h>
 
 /**
@@ -16,44 +15,12 @@
 #define CURSOR_POS_WIDTH 1
 
 /**
- * pack_params_and_send - build a gui_params_pack and send it to the kernel.
- * @opcode: operation to perform.
- * @region_id: target region id.
- * @x: x position.
- * @y: y position.
- * @buf: text buffer to send.
- * @fg: foreground color.
- * @bg: background color.
- *
- * Description:
- * This function centralizes the packing of gui_params_pack so callers don't
- * repeat the same memset/field assignment boilerplate.
- *
- * Return: result of sys_conwi.
- */
-static int pack_params_and_send(uint8_t opcode, uint32_t region_id, uint32_t x, uint32_t y, const char *buf, uint32_t fg, uint32_t bg) {
-
-    gui_params_pack params;
-    memset(&params, 0, sizeof(params));
-    params.opcode      = opcode;
-    params.struct_key  = region_id;
-    params.x           = x;
-    params.y           = y;
-    params.buf         = (char *)buf;
-    params.buffer_size = strlen(buf);
-    params.fg_color    = fg;
-    params.bg_color    = bg;
-
-    return sys_conwi(&params);
-}
-
-/**
  * gfx_draw_text_at - use when in need of a custom x and y positioning without x and y calculation
  * afterwards
  * @region_id: region component index.
  * @x: x position on the region.
  * @y: y position on the region.
- * @msg: printable text.
+ * @str: printable text.
  *
  * Description:
  * This function prints text to the position given to it.
@@ -63,10 +30,15 @@ static int pack_params_and_send(uint8_t opcode, uint32_t region_id, uint32_t x, 
  * within a single viewport without extra components.
  * Return: void.
  */
-void gfx_draw_text_at(uint32_t region_id, uint32_t x, uint32_t y, const char *msg) {
+void gfx_draw_text_at(uint32_t region_id, uint32_t x, uint32_t y, const char *str) {
 
     gfx_region_t *entry  = gfx_regions[region_id];
     gfx_region_t *parent = gfx_regions[PRIMARY_VIEWPORT_ID];
+
+    if (entry == NULL || parent == NULL) {
+        LOG("[GFX][DRAW_TEXT_AT]: Region id provided null entry\n");
+        return;
+    }
 
     if (x < parent->border_width) {
         x += parent->border_width;
@@ -76,7 +48,13 @@ void gfx_draw_text_at(uint32_t region_id, uint32_t x, uint32_t y, const char *ms
         y += parent->border_width;
     }
 
-    pack_params_and_send(WRITE_AT, entry->id, x, y, msg, entry->fg_color, entry->bg_color);
+    if (str == NULL || x >= parent->width || y >= parent->height) {
+        LOG("[GFX][DRAW_TEXT_AT]: Provided strign was null or dimensions are invalid\n");
+        return;
+    }
+
+    fb_draw_string((uint32_t *)pixaddr, x, y, parent->width, str,
+                   entry->fg_color, entry->bg_color);
 }
 
 /**
@@ -90,16 +68,31 @@ void gfx_draw_text_at(uint32_t region_id, uint32_t x, uint32_t y, const char *ms
  * Return: result of sys_conwi.
  */
 static int scroll_down(gfx_region_t *entry) {
-    gui_params_pack params;
-    memset(&params, 0, sizeof(params));
-    params.opcode     = SCROLL_DOWN;
-    params.struct_key = entry->id;
-    params.bg_color   = entry->bg_color;
-    params.height     = entry->height - entry->border_width * 2;
-    params.width      = entry->width - entry->border_width * 2;
-    params.x          = entry->offset_x + entry->border_width;
-    params.y          = entry->offset_y + entry->border_width;
-    return sys_conwi(&params);
+
+    gfx_region_t *parent = gfx_regions[PRIMARY_VIEWPORT_ID];
+
+    if (entry == NULL || parent == NULL) {
+        return STATUS_ERROR;
+    }
+
+    uint32_t bg_color = entry->bg_color;
+    uint32_t height   = entry->height - entry->border_width * 2;
+    uint32_t width    = entry->width - entry->border_width * 2;
+    uint32_t x        = entry->offset_x + entry->border_width;
+    uint32_t y        = entry->offset_y + entry->border_width;
+
+    if (width > parent->width || height > parent->height ||
+        x >= parent->width || y >= parent->height || x + width > parent->width ||
+        y + height > parent->height || width == 0 || height == 0) {
+        LOG("[AUTO_TEXT][SCROLL_WINDOW]: Invalid window dimensions\n");
+        return STATUS_ERROR;
+    }
+
+    fb_scroll_down((uint32_t *)pixaddr, x, y, width, height,
+                   parent->width, bg_color);
+
+    entry->cursor_y = entry->height - FONT_HEIGHT - entry->padding_y;
+    return STATUS_OK;
 }
 
 /**
@@ -118,15 +111,15 @@ static int scroll_down(gfx_region_t *entry) {
  * Return: void.
  */
 static void case_new_line(uint32_t *nwlind, uint32_t current_i, const char *text, gfx_region_t *entry) {
-    uint32_t buffer_size = current_i - *nwlind;
+    uint32_t strfer_size = current_i - *nwlind;
 
-    if (buffer_size > 0) {
-        char temp_str[buffer_size + 1];
-        memcpy(temp_str, &text[*nwlind], buffer_size);
-        temp_str[buffer_size] = '\0';
+    if (strfer_size > 0) {
+        char temp_str[strfer_size + 1];
+        memcpy(temp_str, &text[*nwlind], strfer_size);
+        temp_str[strfer_size] = '\0';
 
-        pack_params_and_send(WRITE_AT, entry->id, entry->cursor_x, entry->cursor_y,
-                             temp_str, entry->fg_color, entry->bg_color);
+        fb_draw_string((uint32_t *)pixaddr, entry->cursor_x, entry->cursor_y, gfx_regions[PRIMARY_VIEWPORT_ID]->width,
+                       temp_str, entry->fg_color, entry->bg_color);
     }
 
     entry->cursor_y += FONT_HEIGHT;
@@ -135,7 +128,6 @@ static void case_new_line(uint32_t *nwlind, uint32_t current_i, const char *text
 
     if ((entry->cursor_y + FONT_HEIGHT) >= (entry->height - entry->padding_y)) {
         scroll_down(entry);
-        entry->cursor_y = entry->height - FONT_HEIGHT - entry->padding_y;
     }
 }
 
@@ -143,7 +135,7 @@ static void case_new_line(uint32_t *nwlind, uint32_t current_i, const char *text
  * backspace_pressed - sub function for gfx_draw_text.
  * @current_i: current index of text.
  * @entry: entry whose metadata is used.
- * @text: text buffer being rendered.
+ * @text: text strfer being rendered.
  * @new_line_ind: starting index of the text.
  *
  * Description:
@@ -161,13 +153,14 @@ static int backspace_pressed(uint32_t current_i, gfx_region_t *entry, const char
     }
 
     if (current_i > new_line_ind) {
-        uint32_t buffer_size = current_i - new_line_ind;
-        char temp_str[buffer_size + 1];
-        memcpy(temp_str, &text[new_line_ind], buffer_size);
-        temp_str[buffer_size] = '\0';
-        pack_params_and_send(WRITE_AT, entry->id, entry->cursor_x,
-                             entry->cursor_y, temp_str, entry->fg_color, entry->bg_color);
-        entry->cursor_x += buffer_size * FONT_WIDTH;
+        uint32_t strfer_size = current_i - new_line_ind;
+        char temp_str[strfer_size + 1];
+        memcpy(temp_str, &text[new_line_ind], strfer_size);
+        temp_str[strfer_size] = '\0';
+        fb_draw_string((uint32_t *)pixaddr, entry->cursor_x, entry->cursor_y, gfx_regions[PRIMARY_VIEWPORT_ID]->width, temp_str,
+                       entry->fg_color, entry->bg_color);
+
+        entry->cursor_x += strfer_size * FONT_WIDTH;
     }
 
     if (entry->cursor_y == entry->padding_y && entry->cursor_x == entry->padding_x) {
@@ -181,7 +174,6 @@ static int backspace_pressed(uint32_t current_i, gfx_region_t *entry, const char
         entry->cursor_x -= FONT_WIDTH;
     }
 
-    pack_params_and_send(WRITE_AT, entry->id, entry->cursor_x, entry->cursor_y, " ", entry->fg_color, entry->bg_color);
     return STATUS_OK;
 }
 
@@ -218,32 +210,34 @@ int gfx_draw_text(uint32_t region_id, const char *text, uint32_t len) {
             break;
 
         case '\b':
-            backspace_pressed(i, entry, text, new_line_ind);
-            new_line_ind = i + 1;
+            if (backspace_pressed(i, entry, text, new_line_ind) == STATUS_OK) {
+                new_line_ind = i + 1;
+                fb_draw_string((uint32_t *)pixaddr, entry->cursor_x, entry->cursor_y, parent->width, " ",
+                               entry->fg_color, entry->bg_color);
+            }
             break;
         }
         gfx_clamp_horizontal(entry);
         gfx_clamp_vertical(entry);
     }
 
-    uint32_t buffer_size = len - new_line_ind;
+    uint32_t strfer_size = len - new_line_ind;
 
-    if (buffer_size > 0) {
-        char temp_str[buffer_size + 1];
-        memcpy(temp_str, &text[new_line_ind], buffer_size);
-        temp_str[buffer_size] = '\0';
+    if (strfer_size > 0) {
+        char temp_str[strfer_size + 1];
+        memcpy(temp_str, &text[new_line_ind], strfer_size);
+        temp_str[strfer_size] = '\0';
 
-        pack_params_and_send(WRITE_AT, entry->id, entry->cursor_x,
-                             entry->cursor_y, temp_str, entry->fg_color, entry->bg_color);
+        fb_draw_string((uint32_t *)pixaddr, entry->cursor_x, entry->cursor_y, parent->width, temp_str,
+                       entry->fg_color, entry->bg_color);
 
-        entry->cursor_x += buffer_size * FONT_WIDTH;
+        entry->cursor_x += strfer_size * FONT_WIDTH;
 
         if (entry->cursor_x >= entry->width) {
             entry->cursor_x = entry->padding_x + entry->border_width + entry->offset_x;
 
             if ((entry->cursor_y + FONT_HEIGHT) >= (entry->height - entry->padding_y)) {
                 scroll_down(entry);
-                entry->cursor_y = entry->height - FONT_HEIGHT - entry->padding_y;
                 return STATUS_OK;
             }
             entry->cursor_y += FONT_HEIGHT;
@@ -257,16 +251,16 @@ int gfx_draw_text(uint32_t region_id, const char *text, uint32_t len) {
 /**
  * gfx_draw_text_to_region - automatic text renderer with custom component styling.
  * @region_id: component index.
- * @msg: printable text.
+ * @str: printable text.
  *
  * Description:
  * This function prints text with specific component style. It calls gfx_draw_text inside.
- * 'gfx_draw_text' function then parses the msg for control chars and automatically updates cursor
+ * 'gfx_draw_text' function then parses the str for control chars and automatically updates cursor
  * position.
  *
  * Context: It was tiresome to manually change background color and foreground color.
  * Return: void.
  */
-void gfx_draw_text_to_region(uint32_t region_id, const char *msg) {
-    gfx_draw_text(region_id, msg, strlen(msg));
+void gfx_draw_text_to_region(uint32_t region_id, const char *str) {
+    gfx_draw_text(region_id, str, strlen(str));
 }

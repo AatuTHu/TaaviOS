@@ -1,4 +1,5 @@
 #include "syscall.h"
+#include "boot_info.h"
 #include "config.h"
 #include "cpu.h"
 #include "elf.h"
@@ -293,6 +294,14 @@ static intptr_t sys_ioctl(struct registers *r) {
     }
     case READ:
         return scan_kb_buffer(r, (char *)p1);
+    case GET_PIXADDR: {
+        task_t *current = scheduler_get_current_task();
+        if (current == NULL) {
+            return 0;
+        }
+        DEBUG_SYSCALL("[SYSCALL][SYS_IOCTL]: Returning: 0x%x\n", current->pixaddr);
+        return current->pixaddr;
+    }
     default:
         break;
     }
@@ -317,6 +326,36 @@ static intptr_t sys_filesystem(struct registers *r) {
 
     scheduler_yield(r);
     return ledger_collect(this_core()->sched.current_pid, fs_clerk_pid, (char *)params->buf);
+}
+
+/**
+ * sys_configure_window - When userspace task wants to make changes to their window.
+ *
+ * Description:
+ * This function takes in pack of params. They contain opcode and values (for example width/height
+ * x/y) the caller is giving to gui. Gui then complites request and caller collects the results
+ *
+ * Return: STATUS_OK || STATUS_ERROR.
+ */
+static intptr_t sys_window(struct registers *r) {
+// DEBUG_SYSCALL("[SYSCALL][CONWI]\n");
+#if defined(__x86_64__)
+    gui_params_pack *params = (gui_params_pack *)r->rbx;
+#else
+    gui_params_pack *params = (gui_params_pack *)r->ebx;
+#endif
+
+    if (params == NULL) {
+        ERROR("[SYSCALL][SYS_CONWI]: invalid input params. Aborting\n");
+        return STATUS_ERROR;
+    }
+
+    if (ledger_add_gui_req(this_core()->sched.current_pid, params) == STATUS_ERROR) {
+        return STATUS_ERROR;
+    }
+    scheduler_set_task_state(TASK_BLOCKED);
+    scheduler_yield(r);
+    return ledger_collect(this_core()->sched.current_pid, gui_clerk_pid, NULL);
 }
 
 void syscall_dispatch(struct registers *r) {

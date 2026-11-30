@@ -14,7 +14,6 @@ typedef enum {
 
 typedef struct request_table {
     char *buf;
-    uint32_t *pixels;
     uint32_t struct_key;
     uint32_t buffer_size;
     uint32_t flags;
@@ -27,6 +26,7 @@ typedef struct request_table {
     uint8_t status;
     uint8_t request_type;
     uint8_t clerk_pid;
+    uint8_t fps;
     bool wfr;
 } request_table;
 

@@ -21,18 +21,13 @@
 
 #define FS_T_VIRT_CODE "SYS_INFO/TASKS"
 typedef struct {
-    char *buf;
-    uint32_t *pixels;
-    uint32_t buffer_size;
     uint32_t width;
     uint32_t height;
     uint32_t x;
     uint32_t y;
-    uint32_t fg_color;
-    uint32_t bg_color;
-    uint32_t scale;
     uint16_t struct_key;
     uint8_t opcode;
+    uint8_t fps;
     bool wfr;
 } gui_params_pack;
 
@@ -47,7 +42,6 @@ typedef struct {
 
 typedef enum {
     WRITE,
-    WRITE_AT,
     READ,
     UPDATE,
     DELETE,
@@ -57,9 +51,7 @@ typedef enum {
     CREATE,
     FIND,
     LIST,
-    PAINT_WINDOW,
     MOVE,
-    DRAW,
     SET_OPERATOR,
     CH_ACT_W, // change keyboard focus operation.
     SCROLL_DOWN,
@@ -67,6 +59,8 @@ typedef enum {
     TEST,
     FS,
     GUI,
+    GET_PIXADDR,
+    FPS,
 } operations_t;
 
 #define O_RDONLY 0x01

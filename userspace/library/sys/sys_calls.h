@@ -22,7 +22,7 @@ int sys_fs(const fs_params_pack *params);
 
 int sys_conwi(const gui_params_pack *params);
 
-int sys_ioctl(int operation, uintptr_t p1, uintptr_t p2);
+uintptr_t sys_ioctl(int operation, uintptr_t p1, uintptr_t p2);
 
 int sys_kill(uint32_t target_pid);
 

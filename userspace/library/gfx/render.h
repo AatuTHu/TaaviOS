@@ -25,6 +25,7 @@ typedef struct gfx_region_t {
 } gfx_region_t;
 
 extern gfx_region_t *gfx_regions[MAX_REGIONS];
+extern uintptr_t *pixaddr;
 
 static inline void gfx_clamp_horizontal(gfx_region_t *child) {
     uint32_t min_x = child->offset_x + child->border_width + child->padding_x;
@@ -47,7 +48,7 @@ static inline void gfx_clamp_vertical(gfx_region_t *child) {
 }
 
 int gfx_init();
-int gfx_create_viewport(int x, int y, int w, int h, uint32_t fg_color, uint32_t bg_color);
+int gfx_create_viewport(int x, int y, int w, int h);
 int gfx_register_region(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t fg, uint32_t bg, const char *str);
 int gfx_resize_viewport(uint32_t region_id, int w, int h);
 int gfx_move_viewport(uint32_t region_id, int x, int y);
@@ -56,10 +57,10 @@ int gfx_delete_region(uint32_t region_id);
 int gfx_draw_borders(uint32_t region_id);
 
 int gfx_draw_text(uint32_t region_id, const char *text, uint32_t len);
-void gfx_draw_text_at(uint32_t region_id, uint32_t x, uint32_t y, const char *msg);
-void gfx_draw_text_to_region(uint32_t region_id, const char *msg);
+void gfx_draw_text_at(uint32_t region_id, uint32_t x, uint32_t y, const char *str);
+void gfx_draw_text_to_region(uint32_t region_id, const char *str);
 int gfx_clear_region(uint32_t region_id);
 int gfx_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color);
-int gfx_draw_sprite(uint32_t region_id, int x, int y, int width, int height, uint32_t scale, uint32_t *sprite);
+int gfx_draw_sprite(int x, int y, int width, int height, uint32_t scale, uint32_t *sprite);
 int gfx_reset_cursor(uint32_t region_id);
 #endif

@@ -24,8 +24,6 @@ static int __resize_window(task_t *doc_clerk, int width, int height) {
     params.struct_key = window_key;
     params.width      = width;
     params.height     = height;
-    params.fg_color   = COLOR_LIGHT_GRAY;
-    params.bg_color   = COLOR_BLACK;
 
     if (ledger_add_gui_req(doc_clerk_pid, &params) == STATUS_ERROR) {
         ERROR("[DOC][RESIZE_WINDOW]: Setting up the test failed\n");
@@ -40,13 +38,11 @@ static int __create_window(task_t *doc_clerk, int width, int height, int x, int 
     gui_params_pack params;
     memset(&params, 0, sizeof(params));
 
-    params.opcode   = CREATE;
-    params.width    = width;
-    params.height   = height;
-    params.x        = x;
-    params.y        = y;
-    params.fg_color = COLOR_LIGHT_GRAY;
-    params.bg_color = COLOR_BLACK;
+    params.opcode = CREATE;
+    params.width  = width;
+    params.height = height;
+    params.x      = x;
+    params.y      = y;
 
     if (ledger_add_gui_req(doc_clerk_pid, &params) == STATUS_ERROR) {
         ERROR("[DOC][CREATE_WINDOW]: Setting up the test failed\n");

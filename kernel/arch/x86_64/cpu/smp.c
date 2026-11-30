@@ -45,14 +45,13 @@ static void ap_main() {
         while (1) __asm__ __volatile__("sti; hlt");
     }
 
-    kernel_task->is_idle        = 1;
-    kernel_task->on_core        = 1;
-    kernel_task->state          = TASK_READY;
-    this_core()->sched.idle_pid = kernel_task->pid;
-    scheduler_add(kernel_task);
+    kernel_task->is_idle           = 1;
+    kernel_task->on_core           = 1;
+    kernel_task->state             = TASK_READY;
+    this_core()->sched.idle_pid    = kernel_task->pid;
     this_core()->sched.current_pid = this_core()->sched.idle_pid;
     _set_scheduler_on();
-    lapic_timer_start_periodic(10);
+    lapic_timer_start_periodic(LAPIC_INTRERRUPT_INTERVAL);
     scheduler_yield(NULL);
 }
 

@@ -38,17 +38,15 @@ static void scheduler_check_clerks() {
 
     // DEBUG_SCHED("[SCHEDULER][SCHEDULER_CHECK_CLERKS]: Activating Clerks\n");
     task_t *clerk = NULL;
-
-    if (ledger_count_clerk_reqs(gui_clerk_pid) > 0 || task_has_dirty_buffer() > 0) {
-        clerk = task_table[gui_clerk_pid];
-        if (clerk != NULL && clerk->task_mode != USER_TASK) {
-            if (clerk->state == TASK_SLEEPING) {
-                // DEBUG_SCHED("[SCHEDULER][SCHEDULER_CHECK_CLERKS]: Gui activated!\n");
-                clerk->state    = TASK_READY;
-                clerk->priority = PRIORITY_HIGH;
-            }
+    clerk         = task_table[gui_clerk_pid];
+    if (clerk != NULL && clerk->task_mode != USER_TASK) {
+        if (clerk->state == TASK_SLEEPING) {
+            // DEBUG_SCHED("[SCHEDULER][SCHEDULER_CHECK_CLERKS]: Gui activated!\n");
+            clerk->state    = TASK_READY;
+            clerk->priority = PRIORITY_NORMAL;
         }
     }
+
     if (ledger_count_clerk_reqs(fs_clerk_pid) > 0) {
         clerk = task_table[fs_clerk_pid];
         if (clerk != NULL && clerk->task_mode != USER_TASK) {
@@ -218,6 +216,8 @@ static uintptr_t scheduler_switch(struct registers *r) {
 
         tss_set_kernel_stack(next->kernel_stack);
     }
+
+    // DEBUG_SCHED("[SCHEDULER][SWITCH]: Core %d picked task %s at tick count: %d\n", this_core()->processor_id, next->name, this_core()->ticks);
 
     return next->interrupt_frame;
 }

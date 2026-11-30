@@ -1,16 +1,23 @@
 #include "gui_clerk.h"
 #include "blankie.h"
+#include "boot_info.h"
 #include "config.h"
+#include "cpu.h"
 #include "fb.h"
 #include "hail_mary.h"
 #include "klog.h"
 #include "kmalloc.h"
 #include "kstring.h"
 #include "ledger.h"
+#include "paging.h"
 #include "sched.h"
 #include "shared.h"
 #include "taavi.h"
 #include "task.h"
+#include "vmm.h"
+#if defined(__i686__)
+#include "mm.h"
+#endif
 #include <stdint.h>
 
 /**
@@ -21,33 +28,87 @@
 
 static uint32_t bg_color       = 0;
 static int hail_mary_act_count = 0;
+static pixels_t *program_windows[MAX_TASKS];
+
+/**
+ * copy_pixels
+ * @dir: Directory where the pixels are located.
+ * @dst: Copy the pixels to here.
+ * @virt: starting virtual address for the pixels
+ * @len: lenght of the copy.
+ *
+ * Description:
+ * This function copies chunks of the pixels from given directory so that they can be copied to
+ * framebuffer address. First it calculates size of copy area, after that we calcualte the chunk
+ * that will be copied. At max one whole page can be copied or if the copy area is longer than given
+ * length then just copy that. After calculations we can use vmm_get_phys to get the physical
+ * address. Then if the address is valid we can copy it to dst buffer.
+ *
+ * Context: Because pixel buffers are not any more in kernel heap but in tasks page directory we
+ * have to locate pixels from the tasks page directory.
+ * Return: STATUS_OK || STATUS_ERROR.
+ */
+static int copy_from_task(page_directory_t *dir, uint32_t *dst, uintptr_t virt, uint32_t len) {
+    uint8_t *temp_dst = (uint8_t *)dst;
+
+    while (len > 0) {
+        // DEBUG_GUI_TASK("[GUI_TASK][COPY_FROM_USER]: Len: %d\n", len);
+        // DEBUG_GUI_TASK("[GUI_TASK][COPY_FROM_USER]: Virt: 0x%x\n", virt);
+        uintptr_t top  = virt & (PAGE_SIZE - 1);
+        // DEBUG_GUI_TASK("[GUI_TASK][COPY_FROM_USER]: top: 0x%x\n", top);
+        uint32_t chunk = PAGE_SIZE - top;
+        // DEBUG_GUI_TASK("[GUI_TASK][COPY_FROM_USER]: Chunk: %d\n", chunk);
+        if (chunk > len) {
+            chunk = len;
+        }
+
+        uintptr_t phys = vmm_get_phys(dir, virt - top);
+        // DEBUG_GUI_TASK("[GUI_TASK][COPY_FROM_USER]: Phys: 0%x\n", phys);
+        if (phys == INVALID_PHYSICAL_PAGE) {
+            return STATUS_ERROR;
+        }
+
+        memcpy(temp_dst, (uint8_t *)phys_to_virt(phys) + top, chunk);
+
+        temp_dst += chunk;
+        virt += chunk;
+        len -= chunk;
+    }
+    return STATUS_OK;
+}
 
 static int copy_pixels_to_screen(pixels_t *entry) {
-    if (entry == NULL) {
+    if (entry == NULL || entry->owner == NULL) {
         return STATUS_ERROR;
     }
 
-    if (entry->owner_pid == doc_clerk_pid) {
+    if (entry->owner->pid == doc_clerk_pid) {
         return STATUS_OK;
     }
 
     for (uint32_t row = 0; row < entry->height; row++) {
-        memcpy(
-            (uint32_t *)fb.virt_addr + (entry->screen_y + row) * (fb.pitch / 4) + entry->screen_x, // dst
-            entry->pixels + row * entry->width,                                                    // src
-            entry->width * 4);                                                                     // len
+        if (copy_from_task(entry->owner->page_dir,
+                           (uint32_t *)fb.virt_addr + (entry->screen_y + row) * (fb.pitch / 4) + entry->screen_x, // dst
+                           entry->owner->pixaddr + row * entry->width * 4,                                        // src
+                           entry->width * 4) == STATUS_ERROR) {                                                   // len
+            return STATUS_ERROR;
+        }
     }
-
+    // DEBUG_GUI_TASK("[SCHEDULER][SWITCH]: Core %d updated window at tick count: %d\n", this_core()->processor_id, this_core()->ticks);
     return STATUS_OK;
 }
-
 static int gui_flush_pixels() {
 
     for (int i = 0; i < MAX_TASKS; i++) {
-        if (program_windows[i] != NULL && program_windows[i]->dirty_flag == 1) {
-            // DEBUG_GUI_TASK("[GUI][FLUSH]: Dirty buffer found\n");
-            copy_pixels_to_screen(program_windows[i]);
-            program_windows[i]->dirty_flag = 0;
+        pixels_t *window = program_windows[i];
+        if (window != NULL) {
+
+            // DEBUG_GUI_TASK("[GUI_TASK][FLUSH]: %s last update %d and interval %d\n", window->owner->name, window->last_updated, window->update_interval);
+            if (++window->last_updated == window->update_interval) {
+                // DEBUG_GUI_TASK("[GUI][FLUSH]: Dirty buffer found\n");
+                copy_pixels_to_screen(window);
+                window->last_updated = 0;
+            }
         }
     }
 
@@ -56,7 +117,7 @@ static int gui_flush_pixels() {
 
 /**
  * gui_delete_window - Used when task is killed, regardless if it has a window or not.
- * @param owner_pid: window entry owner pid
+ * @param target_pid: window entry owner pid
  *
  * Description:
  * Function searches from the program_windows array the correct entry and frees the allocated memory
@@ -68,24 +129,24 @@ static int gui_delete_window(uint32_t target_pid) {
     DEBUG_GUI_TASK("[GUI_TASK][DELETE_WINDOW]: Deleting %d window\n", target_pid);
 
     for (int i = 0; i < MAX_TASKS; i++) {
-        if (program_windows[i] != NULL && program_windows[i]->owner_pid == target_pid) {
+        if (program_windows[i] != NULL && program_windows[i]->owner->pid == target_pid) {
             DEBUG_GUI_TASK("[GUI_TASK][DELETE_WINDOW]: Target found at: %d\n", i);
             pixels_t *entry = program_windows[i];
 
-            if (entry->owner_pid != doc_clerk_pid && fb_clear(entry->pixels, entry->width, entry->height, bg_color) == STATUS_ERROR) {
-                ERROR("[GUI_TASK][DELETE_WINDOW]: Could not clear window, aborting\n");
+            if (entry->owner->pid != doc_clerk_pid &&
+                fb_fill_rect((uint32_t *)fb.virt_addr, entry->screen_x, entry->screen_y, entry->width,
+                             entry->height, fb.width, fb.height, bg_color) == STATUS_ERROR) {
                 return STATUS_ERROR;
             }
 
-            if (copy_pixels_to_screen(entry) == STATUS_ERROR) {
-                ERROR("[GUI_TASK][DELETE_WINDOW]: Failed the copy pixels to screen\n");
-                return STATUS_ERROR;
+            task_t *target = task_get(target_pid);
+
+            if (target != NULL && target->state != TASK_DEAD) {
+                if (vmm_free(entry->owner->page_dir, entry->owner->pixaddr, entry->pixel_size) == STATUS_ERROR) {
+                    ERROR("[GUI_TASK][DELETE_WINDOW]: Failed to unallocate pixels\n");
+                }
             }
 
-            if (entry->pixels != NULL) {
-                DEBUG_GUI_TASK("[GUI_TASK][DELETE_WINDOW]: Freeing reserved pixels\n");
-                kfree(entry->pixels);
-            }
             kfree(entry);
             program_windows[i] = NULL;
 
@@ -148,23 +209,34 @@ static int gui_create_window_entry(request_table *req) {
         return STATUS_ERROR;
     }
 
-    DEBUG_GUI_TASK("[GUI_TASK][CREATE_WINDOW]: Slot and memory allocated, setting values\n");
-    entry->owner_pid     = req->caller_pid;
-    entry->width         = req->width;
-    entry->height        = req->height;
-    entry->screen_x      = req->x;
-    entry->screen_y      = req->y;
+    task_t *caller = task_get(req->caller_pid);
 
-    uint32_t pixels_size = entry->width * entry->height * 4;
-    entry->pixels        = (uint32_t *)kmalloc(pixels_size);
-
-    if (entry->pixels == NULL) {
-        DEBUG_GUI_TASK("[GUI_TASK][PAINT_WINDOW]: Unable to allocate memory for pixels\n");
+    if (caller == NULL) {
         req->struct_key = STATUS_ERROR;
         kfree(entry);
         return STATUS_ERROR;
     }
-    memset(entry->pixels, 0, pixels_size);
+
+    DEBUG_GUI_TASK("[GUI_TASK][CREATE_WINDOW]: Slot and memory allocated, setting values\n");
+    entry->owner           = caller;
+    entry->width           = req->width;
+    entry->height          = req->height;
+    entry->screen_x        = req->x;
+    entry->screen_y        = req->y;
+    entry->last_updated    = 0;
+    entry->update_interval = 1;
+
+    uint32_t pixels_size   = entry->width * entry->height * 4;
+    pixels_size            = (pixels_size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+
+    if (vmm_alloc(caller->page_dir, caller->pixaddr, pixels_size, PAGE_USER_RW) == STATUS_ERROR) {
+        ERROR("[GUI_TASK][CREATE_WINDOW]: Failed to allocate space for tasks pixels\n");
+        kfree(entry);
+        req->struct_key = STATUS_ERROR;
+        return STATUS_ERROR;
+    }
+
+    entry->pixel_size     = pixels_size;
     program_windows[slot] = entry;
 
     DEBUG_GUI_TASK("[GUI_TASK][CREATE_WINDOW]: Window created to table index: %d\n", slot);
@@ -176,11 +248,11 @@ static int gui_resize_window(request_table *req) {
 
     pixels_t *entry = program_windows[req->struct_key];
 
-    if (entry == NULL || entry->pixels == NULL) {
+    if (entry == NULL || entry->pixel_size == 0) {
         return STATUS_ERROR;
     }
 
-    if (entry->owner_pid != req->caller_pid) {
+    if (entry->owner->pid != req->caller_pid) {
         ERROR("[GUI_TASK] Caller tried to access somebody elses window.\n");
         return STATUS_ERROR;
     }
@@ -191,48 +263,39 @@ static int gui_resize_window(request_table *req) {
         return STATUS_ERROR;
     }
 
-    uint32_t pixels_size       = req->width * req->height * 4;
+    uint32_t new_pixels_size = req->width * req->height * 4;
+    new_pixels_size          = (new_pixels_size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
 
-    uint32_t *new_pixel_buffer = (uint32_t *)kmalloc(pixels_size);
-    if (new_pixel_buffer == NULL) {
-        ERROR("[GUI_TASK][RESIZE]: Could not allocate new pixel buffer\n");
-        return STATUS_ERROR;
-    }
-    memset(new_pixel_buffer, 0, pixels_size);
-
-    if (entry->owner_pid != doc_clerk_pid && fb_fill_rect((uint32_t *)fb.virt_addr, entry->screen_x, entry->screen_y, entry->width,
-                                                          entry->height, fb.width, fb.height, bg_color) == STATUS_ERROR) {
+    if (vmm_free(entry->owner->page_dir, entry->owner->pixaddr, entry->pixel_size) == STATUS_ERROR) {
+        ERROR("[GUI_TASK][RESIZE]: Failed to unallocate pixel frames\n");
         return STATUS_ERROR;
     }
 
-    uint32_t copy_width  = (entry->width < req->width) ? entry->width : req->width;
-    uint32_t copy_height = (entry->height < req->height) ? entry->height : req->height;
-
-    for (uint32_t row = 0; row < copy_height; row++) {
-        memcpy(
-            new_pixel_buffer + row * req->width, // dst
-            entry->pixels + row * entry->width,  // src
-            copy_width * 4);                     // len
+    if (vmm_alloc(entry->owner->page_dir, entry->owner->pixaddr, new_pixels_size, PAGE_USER_RW) == STATUS_ERROR) {
+        ERROR("[GUI_TASK][RESIZE]: Failed to allocate new frames for caller\n");
+        return STATUS_ERROR;
     }
 
-    kfree(entry->pixels);
-    entry->pixels = new_pixel_buffer;
+    if (entry->owner->pid != doc_clerk_pid && fb_fill_rect((uint32_t *)fb.virt_addr, entry->screen_x, entry->screen_y, entry->width,
+                                                           entry->height, fb.width, fb.height, bg_color) == STATUS_ERROR) {
+        return STATUS_ERROR;
+    }
 
-    entry->width  = req->width;
-    entry->height = req->height;
+    entry->pixel_size = new_pixels_size;
+    entry->width      = req->width;
+    entry->height     = req->height;
 
-    //    DEBUG_GUI_TASK("[GUI_TASK][RESIZE]: successfully resized window\n");
     return copy_pixels_to_screen(entry);
 }
 
 static int gui_move_window(const request_table *req) {
     pixels_t *entry = program_windows[req->struct_key];
 
-    if (entry == NULL || entry->pixels == NULL) {
+    if (entry == NULL || entry->pixel_size == 0) {
         return STATUS_ERROR;
     }
 
-    if (entry->owner_pid != req->caller_pid) {
+    if (entry->owner->pid != req->caller_pid) {
         ERROR("[GUI_TASK] Caller tried to access somebody elses window.\n");
         return STATUS_ERROR;
     }
@@ -243,8 +306,8 @@ static int gui_move_window(const request_table *req) {
         return STATUS_ERROR;
     }
 
-    if (entry->owner_pid != doc_clerk_pid && fb_fill_rect((uint32_t *)fb.virt_addr, entry->screen_x, entry->screen_y, entry->width,
-                                                          entry->height, fb.width, fb.height, bg_color) == STATUS_ERROR) {
+    if (entry->owner->pid != doc_clerk_pid && fb_fill_rect((uint32_t *)fb.virt_addr, entry->screen_x, entry->screen_y, entry->width,
+                                                           entry->height, fb.width, fb.height, bg_color) == STATUS_ERROR) {
         return STATUS_ERROR;
     }
 
@@ -253,6 +316,48 @@ static int gui_move_window(const request_table *req) {
 
     //  DEBUG_GUI_TASK("[GUI_TASK][MOVE]: successfully moved window\n");
     return copy_pixels_to_screen(entry);
+}
+
+/**
+ * gui_set_window_update_rate - used to set at what rate the gui updates target window.
+ * @reg: hold request metadata
+ *
+ * Description:
+ * This function takes in the fps given from userspace and calculates how many ticks there has to be
+ * between updating. First if the request fps or the milliseconds between 0x40 interrupt is 0 then the update
+ * interval is every tick. Else we have to calculate how many frames per ms by dividing 1000 with
+ * fps. Then we calculate the ticks that need to happen between updates. We can do taht by dividing
+ * ms by two and adding it to frames per millisecond and divide that by the ms.
+ *
+ * Context: Why was it made, when to call it.
+ * Return: STATUS_OK || STATUS_ERROR.
+ */
+int gui_set_window_update_rate(request_table *req) {
+    pixels_t *entry = program_windows[req->struct_key];
+
+    if (entry == NULL || req == NULL) {
+        return STATUS_ERROR;
+    }
+
+    if (entry->owner->pid != req->caller_pid) {
+        ERROR("[GUI_TASK] Caller tried to access somebody elses window.\n");
+        return STATUS_ERROR;
+    }
+
+    DEBUG_GUI_TASK("[GUI_TASK][SET_FPS]: Requested fps: %d\n", req->fps);
+    uint32_t ms = this_core()->core_interrupt_interval;
+    if (req->fps == 0 || ms == 0) {
+        entry->update_interval = 1;
+    } else {
+        uint32_t fpms          = 1000 / req->fps;
+        uint32_t ticks         = (fpms + (ms / 2)) / ms;
+
+        entry->update_interval = ticks == 0 ? 1 : ticks;
+    }
+
+    DEBUG_GUI_TASK("[GUI_TASK][SET_FPS]: Update interval for task %s is %d ticks\n", entry->owner->name, entry->update_interval);
+
+    return STATUS_OK;
 }
 
 static void gui_handle_request(request_table *req) {
@@ -274,6 +379,9 @@ static void gui_handle_request(request_table *req) {
     case FREE:
         req->status = (gui_delete_window(req->target_pid) == STATUS_OK) ? COMPLETE : FAILED;
         break;
+    case FPS:
+        req->status = (gui_set_window_update_rate(req) == STATUS_OK) ? COMPLETE : FAILED;
+        break;
     default:
         req->status = FAILED;
         break;
@@ -290,19 +398,13 @@ static void gui_handle_request(request_table *req) {
 
 void gui_task_loop() {
     while (1) {
-        if (task_has_dirty_buffer() > 0) {
-            gui_flush_pixels();
-        }
+        gui_flush_pixels();
 
         request_table *req = ledger_fetch_next_req(gui_clerk_pid);
         if (req != NULL) {
             if (req->status == PENDING || req->status == IN_PROGRESS) {
                 gui_handle_request(req);
             }
-        }
-
-        if (task_has_dirty_buffer() > 0) {
-            gui_flush_pixels();
         }
 
         blankie_activate(gui_clerk_pid);

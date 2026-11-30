@@ -15,7 +15,6 @@ static spinlock_t task_lock = SPINLOCK_INIT("task");
  */
 
 task_t *task_table[MAX_TASKS];
-pixels_t *program_windows[MAX_TASKS];
 
 static void task_fill_context(task_t *task, uintptr_t entry) {
 #if defined(__x86_64__)
@@ -84,6 +83,9 @@ task_t *__task_create(int reserved_pid, uint64_t entry, uint64_t heap_start, con
         return NULL;
     }
 
+    uintptr_t heap_addr = heap_start + PIXEL_BUFFER_SIZE_1080P;
+    uintptr_t pixaddr   = heap_addr - PIXEL_BUFFER_SIZE_1080P;
+
     memset(&task->context, 0, sizeof(struct registers));
 
     task->pid      = slot;
@@ -97,8 +99,9 @@ task_t *__task_create(int reserved_pid, uint64_t entry, uint64_t heap_start, con
     task->name[TASK_NAME_LENGTH - 1] = '\0';
     task->kernel_stack               = kernel_stack;
     task->priority                   = task_mode == USER_TASK ? PRIORITY_NORMAL : PRIORITY_LOW;
-    task->heap_start                 = heap_start;
-    task->heap_end                   = heap_start;
+    task->heap_start                 = heap_addr;
+    task->heap_end                   = task->heap_start;
+    task->pixaddr                    = pixaddr;
     task->context.eflags             = EFLAGS_DEFAULT;
     task->task_mode                  = task_mode; // can be usefull later? itwas t: Aatu - 21.6.2026
 
@@ -145,15 +148,6 @@ task_t *task_get(uint32_t index) {
         return NULL;
     }
     return task_table[index];
-}
-
-int task_has_dirty_buffer() {
-    for (int i = 0; i < MAX_TASKS; i++) {
-        if (program_windows[i] != NULL && program_windows[i]->dirty_flag == 1) {
-            return 1;
-        }
-    }
-    return 0;
 }
 
 #if defined(__i686__)

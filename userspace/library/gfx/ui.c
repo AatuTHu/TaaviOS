@@ -257,8 +257,8 @@ void set_region_padding_y(uint32_t region_id, uint32_t padding) {
     gfx_regions[region_id]->padding_y = padding + gfx_regions[region_id]->border_width + parent->border_width + parent->padding_y;
 }
 
-int draw_sprite(uint32_t region_id, int x, int y, int width, int height, uint32_t scale, uint32_t *sprite) {
-    return gfx_draw_sprite(region_id, x, y, width, height, scale, sprite);
+int draw_sprite(int x, int y, int width, int height, uint32_t scale, uint32_t *sprite) {
+    return gfx_draw_sprite(x, y, width, height, scale, sprite);
 }
 
 void mark_cursor_position(uint32_t x, uint32_t y, uint32_t background_color) {

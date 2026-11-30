@@ -99,9 +99,9 @@ static void list_directories(const char *args) {
 
     for (int i = 0; i < slots; i++) {
         if (dirents[i].type == FILE) {
-            draw_sprite(main_id, current_x, folder_y, 32, 32, 1, (uint32_t *)document);
+            draw_sprite(current_x, folder_y, 32, 32, 1, (uint32_t *)document);
         } else {
-            draw_sprite(main_id, current_x, folder_y, 32, 32, 1, (uint32_t *)folder);
+            draw_sprite(current_x, folder_y, 32, 32, 1, (uint32_t *)folder);
         }
         print_at(main_id, current_x, current_text_y, dirents[i].name);
         current_x += (strlen(dirents[i].name) * FONT_WIDTH) + PADDING_BETWEEN_FILES;

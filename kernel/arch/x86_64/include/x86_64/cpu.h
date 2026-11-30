@@ -19,12 +19,13 @@ struct sched_info {
 struct core_t {
     struct core_t *self;
     struct sched_info sched;
+    struct tss_t tss;
+    uint64_t kernel_stack;
+    volatile uint64_t ticks;
+    uint32_t core_interrupt_interval;
     uint32_t processor_id;
     uint32_t lapic_id;
-    uint64_t kernel_stack;
     volatile uint32_t online;
-    volatile uint64_t ticks;
-    struct tss_t tss;
     uint8_t df_stack[4096] __attribute__((aligned(16)));
 };
 
