@@ -92,6 +92,45 @@ static uint64_t *__search_or_create_table(uint64_t *table, int index, int create
     return phys_to_virt(table[index] & PAGE_FRAME_MASK);
 }
 
+static int paging_decend_to_table(uint64_t *index_out, uint64_t **table_out, uint8_t exit_level, page_directory_t *dir, uint64_t virt, bool create, uint64_t flags) {
+
+    uint64_t index  = 0;
+    uint64_t *table = (uint64_t *)dir;
+    uint64_t shift  = PML4_SHIFT;
+
+    if (exit_level == 0) {
+        exit_level = 1;
+    }
+
+    if (exit_level > 3) {
+        exit_level = 3;
+    }
+
+    for (int i = 0; i < exit_level; i++) {
+        // DEBUG_CORE_MM("[PAGING][DESCEND_TABLES]: current shift value: %d\n", shift);
+        index = (virt >> shift) & PT_INDEX_MASK;
+        table = __search_or_create_table(table,
+                                         index, create, flags);
+        if (table == NULL) {
+            ERROR("[PAGING][PAGING_MAP]: PDP NULL, aborting\n");
+            return STATUS_ERROR;
+        }
+
+        shift -= 9;
+    }
+    // Prevents overwriting an already-mapped page
+    index = (virt >> shift) & PT_INDEX_MASK;
+
+    if (create && (table[index] & PAGE_PRESENT) != 0) {
+        ERROR("[PAGING][PAGING_MAP]: PT page already present, aborting\n");
+        return STATUS_ERROR;
+    }
+
+    *index_out = index;
+    *table_out = table;
+    return STATUS_OK;
+}
+
 /**
  * paging_map - maps new entry to given page directory.
  * @dir: target directory.
@@ -102,7 +141,7 @@ static uint64_t *__search_or_create_table(uint64_t *table, int index, int create
  * Description:
  * Firs this function checks that the virtual and the physical addresses are aligned to start 4kib
  * and that the virtual address is canonical. If these are a pass it then descends to page table by
- * using __search_or_create_table helper function creating the tables on the way there. Then the new
+ * using paging_de helper function creating the tables on the way there. Then the new
  * page is stored to page table with the given flags set on. After that it flushes tlb
  *
  *
@@ -122,31 +161,10 @@ int paging_map(page_directory_t *dir, uint64_t virt, uint64_t phys, uint64_t fla
         return STATUS_ERROR;
     }
 
-    uint64_t *pdp_table = __search_or_create_table((uint64_t *)dir,
-                                                   ((virt >> PML4_SHIFT) & PT_INDEX_MASK), 1, flags);
-    if (pdp_table == NULL) {
-        ERROR("[PAGING][PAGING_MAP]: PDP NULL, aborting\n");
-        return STATUS_ERROR;
-    }
-    uint64_t *pd_table = __search_or_create_table(pdp_table,
-                                                  ((virt >> PDP_SHIFT) & PT_INDEX_MASK), 1, flags);
+    uint64_t pt_index  = 0;
+    uint64_t *pt_table = 0;
 
-    if (pd_table == NULL) {
-        ERROR("[PAGING][PAGING_MAP]: PD NULL, aborting\n");
-        return STATUS_ERROR;
-    }
-    uint64_t *pt_table = __search_or_create_table(pd_table,
-                                                  ((virt >> PD_SHIFT) & PT_INDEX_MASK), 1, flags);
-
-    if (pt_table == NULL) {
-        ERROR("[PAGING][PAGING_MAP]: PT NULL, aborting\n");
-        return STATUS_ERROR;
-    }
-
-    uint64_t pt_index = (virt >> PT_SHIFT) & PT_INDEX_MASK;
-
-    if ((pt_table[pt_index] & PAGE_PRESENT) != 0) {
-        ERROR("[PAGING][PAGING_MAP]: PT page not present, aborting\n");
+    if (paging_decend_to_table(&pt_index, &pt_table, PT_LEVEL, dir, virt, true, flags) == STATUS_ERROR) {
         return STATUS_ERROR;
     }
 
@@ -165,9 +183,8 @@ int paging_map(page_directory_t *dir, uint64_t virt, uint64_t phys, uint64_t fla
  *
  * Description:
  * Firs this function checks that the virtual and the physical addresses are aligned to start at 2mb
- * and that the virtual address is canonical. If these are a pass it then descends to page directory by
- * using __search_or_create_table helper function creating the tables on the way there. Then the new
- * entry is store to page directory with the given flags set on. After that it flushes tlb
+ * and that the virtual address is canonical. If these are a pass it then descends to page directory. Then the new
+ * entry is store to pd talbe. with the given flags set on. After that it flushes tlb
  *
  * context: Should be used when in need of aprox 2mib of space. For ease of translation
  * Return: STATUS_OK || STATUS_ERROR.
@@ -186,27 +203,14 @@ int paging_map_huge(page_directory_t *dir, uint64_t virt, uint64_t phys, uint64_
         return STATUS_ERROR;
     }
 
-    uint64_t *pdp_table = __search_or_create_table((uint64_t *)dir,
-                                                   ((virt >> PML4_SHIFT) & PT_INDEX_MASK), 1, flags);
-    if (pdp_table == NULL) {
-        ERROR("[PAGING][PAGING_MAP_HUGE]: PDP NULL, aborting\n");
-        return STATUS_ERROR;
-    }
-    uint64_t *pd_table = __search_or_create_table(pdp_table,
-                                                  ((virt >> PDP_SHIFT) & PT_INDEX_MASK), 1, flags);
+    uint64_t pd_index  = 0;
+    uint64_t *pd_table = 0;
 
-    if (pd_table == NULL) {
-        ERROR("[PAGING][PAGING_MAP_HUGE]: PD NULL, aborting\n");
+    if (paging_decend_to_table(&pd_index, &pd_table, PD_LEVEL, dir, virt, true, flags) == STATUS_ERROR) {
         return STATUS_ERROR;
     }
 
-    uint64_t pd_index = (virt >> PD_SHIFT) & PT_INDEX_MASK;
-
-    if ((pd_table[pd_index] & PAGE_PRESENT) != 0) {
-        ERROR("[PAGING][PAGING_MAP_HUGE]: Page table not present, aborting\n");
-        return STATUS_ERROR;
-    }
-    pd_table[pd_index] = phys | flags | PAGE_PRESENT | PAGE_HUGE;
+    pd_table[pd_index] = phys | flags | PAGE_PRESENT;
 
     __asm__ __volatile__("invlpg (%0)" ::"r"(virt) : "memory");
     return STATUS_OK;
@@ -229,35 +233,14 @@ int paging_unmap(page_directory_t *dir, uint64_t virt) {
         return STATUS_ERROR;
     }
 
-    uint64_t *pdp_table = __search_or_create_table((uint64_t *)dir,
-                                                   ((virt >> PML4_SHIFT) & PT_INDEX_MASK), 0, 0);
-    if (pdp_table == NULL) {
-        ERROR("[PAGING][PAGING_UNMAP]: PDP NULL, aborting\n");
-        return STATUS_ERROR;
-    }
-    uint64_t *pd_table = __search_or_create_table(pdp_table,
-                                                  ((virt >> PDP_SHIFT) & PT_INDEX_MASK), 0, 0);
+    uint64_t pt_index  = 0;
+    uint64_t *pt_table = 0;
 
-    if (pd_table == NULL) {
-        ERROR("[PAGING][PAGING_UNMAP]: PD NULL, aborting\n");
-        return STATUS_ERROR;
-    }
-    uint64_t *pt_table = __search_or_create_table(pd_table,
-                                                  ((virt >> PD_SHIFT) & PT_INDEX_MASK), 0, 0);
-
-    if (pt_table == NULL) {
-        ERROR("[PAGING][PAGING_UNMAP]: PT NULL, aborting\n");
+    if (paging_decend_to_table(&pt_index, &pt_table, PT_LEVEL, dir, virt, false, 0) == STATUS_ERROR) {
         return STATUS_ERROR;
     }
 
-    uint64_t pt_index = (virt >> PT_SHIFT) & PT_INDEX_MASK;
-
-    if ((pt_table[pt_index] & PAGE_PRESENT) == 0) {
-        ERROR("[PAGING][PAGING_UNMAP]: Page not present, aborting\n");
-        return STATUS_ERROR;
-    }
-
-    pt_table[(virt >> PT_SHIFT) & PT_INDEX_MASK] = 0;
+    pt_table[pt_index] = 0;
 
     __asm__ __volatile__("invlpg (%0)" ::"r"(virt) : "memory");
     return STATUS_OK;
@@ -276,7 +259,8 @@ int paging_unmap(page_directory_t *dir, uint64_t virt) {
  */
 uint64_t paging_get_phys(page_directory_t *dir, uint64_t virt) {
     uint64_t *table = (uint64_t *)dir;
-    uint64_t index  = (virt >> PML4_SHIFT) & PT_INDEX_MASK;
+    uint64_t shift  = PML4_SHIFT;
+    uint64_t index  = (virt >> shift) & PT_INDEX_MASK;
     uint64_t entry  = table[index];
 
     if ((entry & PAGE_PRESENT) == 0) {
