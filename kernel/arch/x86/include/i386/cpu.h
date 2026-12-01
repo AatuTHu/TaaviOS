@@ -19,6 +19,7 @@ struct core_t {
     struct sched_info sched;
     uint32_t processor_id;
     uint32_t lapic_id;
+    uint32_t core_interrupt_interval;
     volatile uint32_t online;
 };
 
