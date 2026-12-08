@@ -7,39 +7,16 @@
 #include "shared.h"
 #include "stand.h"
 #include "string.h"
+#include "textarea.h"
 #include "ui.h"
 #include <stdbool.h>
 #include <stdint.h>
-
-#define FILE_BUFFER_SIZE 1024
 
 static int curret_selected_id = -1;
 static int main_req_id        = -1;
 static int b_open             = -1;
 static int b_exit             = -1;
 static bool has_initialized   = false;
-
-void display_file(int fd) {
-    char *file = (char *)malloc(FILE_BUFFER_SIZE);
-
-    if (file == NULL) {
-        return;
-    }
-
-    int bytes_read = fread(fd, file, FILE_BUFFER_SIZE);
-
-    if (bytes_read == STATUS_ERROR) {
-        return;
-    }
-
-    reset_region(main_req_id);
-    print_to_region(main_req_id, file);
-
-    char c;
-    while (1) {
-        scan(&c);
-    }
-}
 
 static void init_widgets() {
     main_req_id = create_container(450, 430, 0, 21, COLOR_WHITE, COLOR_DARK_GRAY);
@@ -115,7 +92,9 @@ void display_open_project() {
         LOG("Invalid file\n");
         return;
     }
-    display_file(fd);
+
+    reset_region(main_req_id);
+    open_for_edit(fd, main_req_id);
 }
 
 void display_main_view() {

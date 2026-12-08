@@ -45,6 +45,8 @@ BOTH
 - [ ] Rename reaper to administrator clerk
 - [ ] Move exec as one of administrators opcodes.
 - [X] Gui opcode to set refresh rate for program window.
+- [ ] Thread table for each task that other cores can run along side the main thread
+- [ ] 'pipes'
 
 64BIT
 

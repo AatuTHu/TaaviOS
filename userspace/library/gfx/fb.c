@@ -12,7 +12,7 @@ static void fb_put_pixel(uint32_t *pixel_buffer, uint32_t x, uint32_t y, uint32_
 int fb_fill_rect(uint32_t *pixel_buffer, uint32_t x, uint32_t y, uint32_t rect_width, uint32_t rect_height, uint32_t stride, uint32_t buf_height, uint32_t color) {
 
     if (x + rect_width > stride || y + rect_height > buf_height) {
-        LOG("[FB][FILL_RECT]: x + width or y + height are higher than boundaries\n");
+        LOG("[FB][FILL_RECT]: x: %d + width: %d or y: %d + height: %d are higher than boundaries\n", x, rect_width, y, buf_height);
         return STATUS_ERROR;
     }
 

@@ -241,6 +241,7 @@ void print(const char *msg) {
 }
 
 void print_at(uint32_t region_id, uint32_t x, uint32_t y, const char *msg) {
+    LOG("Printing str: %s\n", msg);
     gfx_draw_text_at(region_id, x, y, msg);
 }
 

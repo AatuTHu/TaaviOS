@@ -13,7 +13,7 @@
 #define DEFAULT_WINDOW_Y 10
 #define DEFAULT_WINDOW_WIDTH 300
 #define DEFAULT_WINDOW_HEIGHT 150
-#define DEFAULT_FPS 30
+#define DEFAULT_FPS 60
 #define default_border_width 4
 
 gfx_region_t *gfx_regions[MAX_REGIONS];
