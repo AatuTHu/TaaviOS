@@ -9,6 +9,7 @@
 
 typedef struct gfx_region_t {
     int id;
+    int struct_key;
     char *str;
     uint32_t width;
     uint32_t height;

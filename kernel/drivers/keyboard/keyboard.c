@@ -137,7 +137,10 @@ void keyboard_handler(uint8_t scancode) {
     }
 
     if (scancode == 0x1D) {
+        keyboard_write_to_buffer(KEY_CTRL);
         ctrl_pressed = 1;
+
+        scheduler_wake_task(keyboard_buffer->foreground_pid);
         return;
     }
 

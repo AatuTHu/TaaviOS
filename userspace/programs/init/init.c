@@ -10,8 +10,8 @@ void main(void) {
     sys_ioctl(TEST, GUI, false);
     sys_ioctl(TEST, FS, false);
 
-    // if (exec("/sysbin/shell") != 0)
-    //     return;
+    if (exec("/sysbin/shell") != 0)
+        return;
 
     sys_yield();
 

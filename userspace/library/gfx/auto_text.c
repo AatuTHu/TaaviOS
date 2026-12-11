@@ -53,8 +53,20 @@ void gfx_draw_text_at(uint32_t region_id, uint32_t x, uint32_t y, const char *st
         return;
     }
 
-    fb_draw_string((uint32_t *)pixaddr, x, y, parent->width, str,
-                   entry->fg_color, entry->bg_color);
+    int original_x = x;
+
+    while (*str != '\0') {
+
+        fb_draw_char((uint32_t *)pixaddr, x, y, parent->width, *str, entry->fg_color, entry->bg_color);
+        x += FONT_WIDTH;
+
+        if (x >= entry->width && y + FONT_HEIGHT < entry->height) {
+            y += FONT_HEIGHT;
+            x = original_x;
+        }
+
+        str++;
+    }
 }
 
 /**
@@ -111,15 +123,14 @@ static int scroll_down(gfx_region_t *entry) {
  * Return: void.
  */
 static void case_new_line(uint32_t *nwlind, uint32_t current_i, const char *text, gfx_region_t *entry) {
-    uint32_t strfer_size = current_i - *nwlind;
+    uint32_t str_size = current_i - *nwlind;
 
-    if (strfer_size > 0) {
-        char temp_str[strfer_size + 1];
-        memcpy(temp_str, &text[*nwlind], strfer_size);
-        temp_str[strfer_size] = '\0';
+    if (str_size > 0) {
+        char temp_str[str_size + 1];
+        memcpy(temp_str, &text[*nwlind], str_size);
+        temp_str[str_size] = '\0';
 
-        fb_draw_string((uint32_t *)pixaddr, entry->cursor_x, entry->cursor_y, gfx_regions[PRIMARY_VIEWPORT_ID]->width,
-                       temp_str, entry->fg_color, entry->bg_color);
+        gfx_draw_text_at(entry->id, entry->cursor_x, entry->cursor_y, temp_str);
     }
 
     entry->cursor_y += FONT_HEIGHT;
@@ -135,7 +146,7 @@ static void case_new_line(uint32_t *nwlind, uint32_t current_i, const char *text
  * backspace_pressed - sub function for gfx_draw_text.
  * @current_i: current index of text.
  * @entry: entry whose metadata is used.
- * @text: text strfer being rendered.
+ * @text: text being rendered.
  * @new_line_ind: starting index of the text.
  *
  * Description:
@@ -153,14 +164,13 @@ static int backspace_pressed(uint32_t current_i, gfx_region_t *entry, const char
     }
 
     if (current_i > new_line_ind) {
-        uint32_t strfer_size = current_i - new_line_ind;
-        char temp_str[strfer_size + 1];
-        memcpy(temp_str, &text[new_line_ind], strfer_size);
-        temp_str[strfer_size] = '\0';
-        fb_draw_string((uint32_t *)pixaddr, entry->cursor_x, entry->cursor_y, gfx_regions[PRIMARY_VIEWPORT_ID]->width, temp_str,
-                       entry->fg_color, entry->bg_color);
+        uint32_t str_size = current_i - new_line_ind;
+        char temp_str[str_size + 1];
+        memcpy(temp_str, &text[new_line_ind], str_size);
+        temp_str[str_size] = '\0';
+        gfx_draw_text_at(entry->id, entry->cursor_x, entry->cursor_y, temp_str);
 
-        entry->cursor_x += strfer_size * FONT_WIDTH;
+        entry->cursor_x += str_size * FONT_WIDTH;
     }
 
     if (entry->cursor_y == entry->padding_y && entry->cursor_x == entry->padding_x) {
@@ -196,9 +206,8 @@ int gfx_draw_text(uint32_t region_id, const char *text, uint32_t len) {
     uint32_t new_line_ind = 0;
 
     gfx_region_t *entry   = gfx_regions[region_id];
-    gfx_region_t *parent  = gfx_regions[PRIMARY_VIEWPORT_ID];
 
-    if (entry == NULL || parent == NULL) {
+    if (entry == NULL) {
         return STATUS_ERROR;
     }
 
@@ -212,8 +221,7 @@ int gfx_draw_text(uint32_t region_id, const char *text, uint32_t len) {
         case '\b':
             if (backspace_pressed(i, entry, text, new_line_ind) == STATUS_OK) {
                 new_line_ind = i + 1;
-                fb_draw_string((uint32_t *)pixaddr, entry->cursor_x, entry->cursor_y, parent->width, " ",
-                               entry->fg_color, entry->bg_color);
+                gfx_draw_text_at(entry->id, entry->cursor_x, entry->cursor_y, " ");
             }
             break;
         }
@@ -221,17 +229,16 @@ int gfx_draw_text(uint32_t region_id, const char *text, uint32_t len) {
         gfx_clamp_vertical(entry);
     }
 
-    uint32_t strfer_size = len - new_line_ind;
+    uint32_t str_size = len - new_line_ind;
 
-    if (strfer_size > 0) {
-        char temp_str[strfer_size + 1];
-        memcpy(temp_str, &text[new_line_ind], strfer_size);
-        temp_str[strfer_size] = '\0';
+    if (str_size > 0) {
+        char temp_str[str_size + 1];
+        memcpy(temp_str, &text[new_line_ind], str_size);
+        temp_str[str_size] = '\0';
 
-        fb_draw_string((uint32_t *)pixaddr, entry->cursor_x, entry->cursor_y, parent->width, temp_str,
-                       entry->fg_color, entry->bg_color);
+        gfx_draw_text_at(entry->id, entry->cursor_x, entry->cursor_y, temp_str);
 
-        entry->cursor_x += strfer_size * FONT_WIDTH;
+        entry->cursor_x += str_size * FONT_WIDTH;
 
         if (entry->cursor_x >= entry->width) {
             entry->cursor_x = entry->padding_x + entry->border_width + entry->offset_x;

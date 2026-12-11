@@ -7,7 +7,6 @@
 #include "stand.h"
 #include "string.h"
 #include <stdint.h>
-#include <sys/types.h>
 
 typedef struct {
     uint32_t text_buffer_size;
@@ -18,6 +17,12 @@ typedef struct {
     uint32_t max_x;
     uint32_t buffer_pos;
 } textarea_obj_t;
+
+static bool control_pressed = false;
+
+static int save_file(int fd, char *buffer) {
+    return fwrite(fd, buffer, true);
+}
 
 int open_for_edit(int fd, int region_id) {
 
@@ -58,11 +63,7 @@ int open_for_edit(int fd, int region_id) {
         ta_obj.file_size = ta_obj.text_buffer_size;
     }
 
-    LOG("Starting x: %d\n", ta_obj.cur_x);
-    LOG("Starting max_x: %d\n", ta_obj.max_x);
-    LOG("Starting y: %d\n", ta_obj.cur_y);
-    LOG("Starting max_y: %d\n", ta_obj.max_y);
-    print_to_region(region_id, file);
+    print_at(region_id, ta_obj.cur_x, ta_obj.cur_y, file);
 
     char key_stroke;
     while (1) {
@@ -108,6 +109,9 @@ int open_for_edit(int fd, int region_id) {
                 ta_obj.buffer_pos += (text_area_req->width / FONT_WIDTH);
             }
             break;
+        case KEY_CTRL:
+            control_pressed = true;
+            break;
 
         case '\b':
             if (ta_obj.cur_x > text_area_req->cursor_x) {
@@ -120,12 +124,17 @@ int open_for_edit(int fd, int region_id) {
 
         default: {
 
+            if (control_pressed && key_stroke == 's') {
+                control_pressed = false;
+                return save_file(fd, file);
+            }
+
             if (ta_obj.buffer_pos > ta_obj.text_buffer_size) {
                 break;
             }
 
             file[ta_obj.buffer_pos] = key_stroke;
-            char file_char[2]       = {file[ta_obj.buffer_pos], '\0'};
+            char file_char[1]       = {file[ta_obj.buffer_pos]};
             if (ta_obj.cur_x + FONT_WIDTH > ta_obj.max_x && ta_obj.cur_y <= ta_obj.max_y) {
                 ta_obj.cur_y += FONT_HEIGHT;
                 ta_obj.cur_x = text_area_req->cursor_x;

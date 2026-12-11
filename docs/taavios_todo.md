@@ -47,6 +47,8 @@ BOTH
 - [X] Gui opcode to set refresh rate for program window.
 - [ ] Thread table for each task that other cores can run along side the main thread
 - [ ] 'pipes'
+- [ ] Remove keyboard foreground operator thingy
+- [ ] Add compositor task that decides where windows land and who has the keyboard
 
 64BIT
 

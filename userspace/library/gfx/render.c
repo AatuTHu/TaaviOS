@@ -170,7 +170,7 @@ int gfx_resize_viewport(uint32_t region_id, int w, int h) {
     gui_params_pack params;
     memset(&params, 0, sizeof(params));
     params.opcode     = RESIZE;
-    params.struct_key = entry->id;
+    params.struct_key = entry->struct_key;
     params.width      = w;
     params.height     = h;
     params.wfr        = true;
@@ -263,7 +263,7 @@ int gfx_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint3
     if (height > max_h)
         height = max_h;
 
-    params.struct_key = entry->id;
+    params.struct_key = entry->struct_key;
     params.width      = width;
     params.height     = height;
     params.x          = x;
@@ -294,7 +294,7 @@ int gfx_move_viewport(uint32_t region_id, int x, int y) {
     gui_params_pack params;
     memset(&params, 0, sizeof(params));
     params.opcode     = MOVE;
-    params.struct_key = entry->id;
+    params.struct_key = entry->struct_key;
     params.x          = x;
     params.y          = y;
     params.wfr        = true;
@@ -429,7 +429,8 @@ int gfx_register_region(uint32_t x, uint32_t y, uint32_t width, uint32_t height,
         new_entry->str[str_len] = '\0';
     }
 
-    new_entry->id           = parent->id;
+    new_entry->id           = slot;
+    new_entry->struct_key   = parent->struct_key;
     new_entry->width        = width;
     new_entry->height       = height;
     new_entry->offset_x     = x;
@@ -511,7 +512,7 @@ int gfx_init(void) {
     }
 
     memset(entry, 0, sizeof(*entry));
-    entry->id           = id;
+    entry->struct_key   = id;
     entry->border_color = COLOR_ORAGNE_MUD;
     entry->border_width = default_border_width;
     entry->padding_y    = entry->border_width;

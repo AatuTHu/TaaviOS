@@ -95,6 +95,7 @@ void display_open_project() {
 
     reset_region(main_req_id);
     open_for_edit(fd, main_req_id);
+    close(fd);
 }
 
 void display_main_view() {
