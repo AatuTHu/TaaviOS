@@ -143,7 +143,7 @@ static intptr_t sys_write(struct registers *r) {
         vga_write((char *)buf);
         break;
     case 2:
-        DEBUG((char *)buf);
+        DEBUG_USRSP((char *)buf);
         break;
     default:
         break;

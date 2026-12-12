@@ -53,18 +53,22 @@ void gfx_draw_text_at(uint32_t region_id, uint32_t x, uint32_t y, const char *st
         return;
     }
 
-    int original_x = x;
+    uint32_t original_x = x;
+    uint32_t stride     = parent->width - parent->border_width - parent->padding_x * 2;
 
     while (*str != '\0') {
 
         fb_draw_char((uint32_t *)pixaddr, x, y, parent->width, *str, entry->fg_color, entry->bg_color);
         x += FONT_WIDTH;
 
-        if (x >= entry->width && y + FONT_HEIGHT < entry->height) {
+        if (x >= stride) {
             y += FONT_HEIGHT;
             x = original_x;
         }
 
+        if (y >= parent->height) {
+            return;
+        }
         str++;
     }
 }

@@ -19,7 +19,7 @@ int fat32_write_file_at_offset(uint32_t first_cluster, uint32_t offset,
     DEBUG_FAT32("[FAT32][WRITE_AT_OFFSET]: input param: first_cluster: %d\n", first_cluster);
     DEBUG_FAT32("[FAT32][WRITE_AT_OFFSET]: input param: offset %d\n", offset);
     DEBUG_FAT32("[FAT32][WRITE_AT_OFFSET]: input size: %d\n", size);
-    DEBUG_FAT32("[FAT32][WRITE_AT_OFFSET]: input param: buf %s\n", buf);
+    // DEBUG_FAT32("[FAT32][WRITE_AT_OFFSET]: input param: buf %s\n", buf);
 
     uint32_t target_cluster = first_cluster;
     uint32_t cluster_size   = f32_fs.sectors_per_cluster * FAT32_SECTOR_SIZE;
@@ -84,9 +84,9 @@ int fat32_write_file_at_offset(uint32_t first_cluster, uint32_t offset,
         // increase the size written and then check if it was over or the exact
         // amount compared to the size.
         bytes_written += bytes_to_write;
-        DEBUG_FAT32("[FAT32][WRITE_AT_OFFSET]: bytes_written: %d\n", bytes_written);
+        // DEBUG_FAT32("[FAT32][WRITE_AT_OFFSET]: bytes_written: %d\n", bytes_written);
         if (bytes_written >= size) {
-            DEBUG_FAT32("[FAT32][WRITE_AT_OFFSET]: Bytes_read higher or equal to size\n");
+            //   DEBUG_FAT32("[FAT32][WRITE_AT_OFFSET]: Bytes_read higher or equal to size\n");
             kfree(tmp_buf);
             return STATUS_OK;
         }

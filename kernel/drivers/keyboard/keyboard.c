@@ -145,6 +145,7 @@ void keyboard_handler(uint8_t scancode) {
     }
 
     if (scancode == 0x9D) {
+        keyboard_write_to_buffer(KEY_CTRL);
         ctrl_pressed = 0;
         return;
     }
