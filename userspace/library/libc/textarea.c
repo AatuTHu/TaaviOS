@@ -82,47 +82,42 @@ static void backspace(editor_t *editor) {
 static void enter(editor_t *editor) {
 
     if (editor->row + FONT_HEIGHT > editor->row_ceil) {
+        scroll_down(editor->region);
+    }
+
+    int max_column_cells = (editor->column_ceil) / FONT_WIDTH;
+    // LOG("Maximum cells on column: %d\n", max_column_cells);
+
+    char *temp_buf       = (char *)malloc(editor->f_len + 1);
+
+    if (temp_buf == NULL) {
         return;
     }
 
-    int cols = editor->column_ceil / FONT_WIDTH;
-    if (cols <= 0) {
-        cols = 1;
-    }
-    int old_pos = editor->file_position;
-    char temp_buf[editor->f_len];
+    memcpy(temp_buf, editor->file + editor->file_position, editor->f_len);
+    temp_buf[editor->f_len] = '\0';
 
-    for (int i = 0; i < editor->f_len; i++) {
-        temp_buf[i] = editor->file[i + old_pos];
-    }
-
-    editor->row += FONT_HEIGHT;
-    editor->file_position += cols;
-    editor->f_len += editor->file_position;
-
-    int filler_pos = editor->f_len - strlen(temp_buf);
-    LOG("start_filling_pos: %d\n", filler_pos);
-
-    int j = 0;
-    for (int i = old_pos; i < editor->f_len; i++) {
-
-        editor->file[i]   = ' ';
-
-        char file_char[2] = {editor->file[i], '\0'};
-        if (i >= filler_pos) {
-            editor->file[i] = temp_buf[j];
-            file_char[0]    = temp_buf[j];
-            j++;
+    for (int i = editor->column / FONT_WIDTH; i < max_column_cells; i++) {
+        editor->file[editor->file_position] = ' ';
+        advance_column(editor);
+        if (editor->file_position > editor->f_len) {
+            editor->f_len = editor->file_position;
         }
     }
 
-    editor->file[editor->f_len] = '\0';
+    for (int i = 0; i < strlen(temp_buf); i++) {
+        editor->file[editor->file_position] = temp_buf[i];
+        advance_column(editor);
+        if (editor->file_position > editor->f_len) {
+            editor->f_len = editor->file_position;
+        }
+    }
 
-    LOG("leftover buffer %s\n", temp_buf);
-    LOG("File %s\n", editor->file);
-    LOG("file len: %d\n", editor->f_len);
-    LOG("New pos: %d\n", editor->file_position);
-    LOG("Old now: %d\n", old_pos);
+    // LOG("leftover buffer %s\n", temp_buf);
+    // LOG("File %s\n", editor->file);
+    // LOG("file len: %d\n", editor->f_len);
+    // LOG("New pos: %d\n", editor->file_position);
+    free(temp_buf);
     print_at(editor->region->id, editor->region->cursor_x, editor->region->cursor_y, editor->file);
 }
 
