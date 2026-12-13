@@ -83,7 +83,7 @@ void gfx_draw_text_at(uint32_t region_id, uint32_t x, uint32_t y, const char *st
  *
  * Return: result of sys_conwi.
  */
-static int scroll_down(gfx_region_t *entry) {
+int scroll_down(gfx_region_t *entry) {
 
     gfx_region_t *parent = gfx_regions[PRIMARY_VIEWPORT_ID];
 

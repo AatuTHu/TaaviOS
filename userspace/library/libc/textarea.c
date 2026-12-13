@@ -9,158 +9,276 @@
 #include <stdint.h>
 
 typedef struct {
-    uint32_t text_buffer_size;
-    uint32_t f_len;
-    uint32_t f_pixel_length;
-    uint32_t cur_x;
-    uint32_t cur_y;
-    uint32_t ceil_y;
-    uint32_t max_y;
-    uint32_t max_x;
-    uint32_t buffer_pos;
-} textarea_obj_t;
+    char *file;
+    int file_position;
+    gfx_region_t *region;
+    int cell_count;
+    int f_len;
+    int column;
+    int row;
+    int row_ceil;
+    int column_ceil;
+} editor_t;
 
 static bool control_pressed = false;
 
-static int save_file(int fd, char *buffer) {
-    return fwrite(fd, buffer, true);
+static void advance_column(editor_t *editor) {
+    if (editor->file_position >= editor->cell_count) {
+        return;
+    }
+
+    editor->column += FONT_WIDTH;
+    editor->file_position++;
+
+    if (editor->column >= editor->column_ceil) {
+        editor->row += FONT_HEIGHT;
+        editor->column = editor->region->cursor_x;
+    }
+
+    if (editor->row >= editor->row_ceil) {
+        editor->row = editor->row_ceil - FONT_HEIGHT;
+        scroll_down(editor->region);
+    }
+}
+
+static void regress_column(editor_t *editor) {
+    if (editor->file_position <= 0) {
+        return;
+    }
+    if (editor->column <= (int)editor->region->cursor_x &&
+        editor->row <= (int)editor->region->cursor_y) {
+        return;
+    }
+
+    editor->column -= FONT_WIDTH;
+    editor->file_position--;
+
+    if (editor->column < (int)editor->region->cursor_x) {
+        if (editor->row > (int)editor->region->cursor_y) {
+            editor->row -= FONT_HEIGHT;
+        }
+        int cols       = editor->column_ceil / FONT_WIDTH;
+        editor->column = editor->region->cursor_x + (cols - 1) * FONT_WIDTH;
+        if (editor->column >= editor->column_ceil) {
+            editor->column = editor->column_ceil - FONT_WIDTH;
+        }
+    }
+}
+
+static void backspace(editor_t *editor) {
+
+    regress_column(editor);
+    editor->file[editor->file_position] = ' ';
+    editor->file[editor->f_len - 1]     = ' ';
+    int old_pos                         = editor->file_position;
+    print_at(editor->region->id, editor->region->cursor_x, editor->region->cursor_y, editor->file);
+    memmove(&editor->file[old_pos], &editor->file[old_pos + 1], editor->f_len);
+
+    editor->f_len--;
+    editor->file[editor->f_len] = '\0';
+    print_at(editor->region->id, editor->region->cursor_x, editor->region->cursor_y, editor->file);
+}
+
+static void enter(editor_t *editor) {
+
+    if (editor->row + FONT_HEIGHT > editor->row_ceil) {
+        return;
+    }
+
+    int cols = editor->column_ceil / FONT_WIDTH;
+    if (cols <= 0) {
+        cols = 1;
+    }
+    int old_pos = editor->file_position;
+    char temp_buf[editor->f_len];
+
+    for (int i = 0; i < editor->f_len; i++) {
+        temp_buf[i] = editor->file[i + old_pos];
+    }
+
+    editor->row += FONT_HEIGHT;
+    editor->file_position += cols;
+    editor->f_len += editor->file_position;
+
+    int filler_pos = editor->f_len - strlen(temp_buf);
+    LOG("start_filling_pos: %d\n", filler_pos);
+
+    int j = 0;
+    for (int i = old_pos; i < editor->f_len; i++) {
+
+        editor->file[i]   = ' ';
+
+        char file_char[2] = {editor->file[i], '\0'};
+        if (i >= filler_pos) {
+            editor->file[i] = temp_buf[j];
+            file_char[0]    = temp_buf[j];
+            j++;
+        }
+    }
+
+    editor->file[editor->f_len] = '\0';
+
+    LOG("leftover buffer %s\n", temp_buf);
+    LOG("File %s\n", editor->file);
+    LOG("file len: %d\n", editor->f_len);
+    LOG("New pos: %d\n", editor->file_position);
+    LOG("Old now: %d\n", old_pos);
+    print_at(editor->region->id, editor->region->cursor_x, editor->region->cursor_y, editor->file);
+}
+
+static int handle_spec_keys(editor_t *editor, char key) {
+    int cols = editor->column_ceil / FONT_WIDTH;
+    if (cols <= 0) {
+        cols = 1;
+    }
+
+    switch (key) {
+    case KEY_UP:
+        if (editor->file_position >= cols && editor->row - FONT_HEIGHT >= (int)editor->region->cursor_y) {
+            editor->row -= FONT_HEIGHT;
+            editor->file_position -= cols;
+            LOG("KEY_UP file_pos now: %d\n", editor->file_position);
+        }
+        break;
+    case KEY_DOWN:
+        if (editor->file_position + cols <= editor->f_len &&
+            editor->file_position + cols < editor->cell_count &&
+            editor->row + FONT_HEIGHT < editor->row_ceil) {
+            editor->row += FONT_HEIGHT;
+            editor->file_position += cols;
+            LOG("KEY_DOWN file_pos now: %d\n", editor->file_position);
+        }
+        break;
+    case KEY_LEFT:
+        regress_column(editor);
+        LOG("KEY_LEFT file_pos now: %d\n", editor->file_position);
+        break;
+    case KEY_RIGHT:
+        if (editor->file_position < editor->f_len) {
+            advance_column(editor);
+            LOG("KEY_RIGHT file_pos now: %d\n", editor->file_position);
+        }
+        break;
+    case KEY_CTRL:
+        control_pressed = !control_pressed;
+        break;
+    case '\b':
+        if (editor->file_position > 0) {
+            backspace(editor);
+        }
+        break;
+    case '\n': {
+        enter(editor);
+        break;
+    }
+    default:
+        return STATUS_ERROR;
+    }
+
+    return STATUS_OK;
+}
+
+static int edit_loop(editor_t *editor) {
+
+    char c;
+
+    while (1) {
+
+        gfx_fill_rect(editor->column, editor->row, FONT_WIDTH, FONT_HEIGHT, editor->region->fg_color);
+        scan(&c);
+        gfx_fill_rect(editor->column, editor->row, FONT_WIDTH, FONT_HEIGHT, editor->region->bg_color);
+
+        if (editor->file_position < editor->cell_count) {
+            char file_char[2] = {editor->file[editor->file_position], '\0'};
+            print_at(editor->region->id, editor->column, editor->row, file_char);
+        }
+
+        if (handle_spec_keys(editor, c) == STATUS_OK) {
+            continue;
+        }
+
+        if (control_pressed && c == 's') {
+            control_pressed = !control_pressed;
+            break;
+        }
+
+        if (control_pressed && c == 'c') {
+            control_pressed = !control_pressed;
+            return STATUS_ERROR;
+        }
+
+        char str[2] = {c, '\0'};
+        print_at(editor->region->id, editor->column, editor->row, str);
+        editor->file[editor->file_position] = c;
+        advance_column(editor);
+
+        if (editor->file_position > editor->f_len) {
+            editor->f_len = editor->file_position;
+        }
+    }
+
+    return STATUS_OK;
 }
 
 int open_for_edit(int fd, int region_id) {
-
-    textarea_obj_t ta_obj;
-    memset(&ta_obj, 0, sizeof(ta_obj));
-
-    gfx_region_t *text_area_req = gfx_regions[region_id];
-
-    ta_obj.cur_x                = text_area_req->cursor_x;
-    ta_obj.cur_y                = text_area_req->cursor_y;
-    ta_obj.ceil_y               = ta_obj.cur_y;
-    ta_obj.max_x                = text_area_req->width;
-    ta_obj.max_y                = text_area_req->height;
-
-    int x_over                  = text_area_req->width % FONT_WIDTH;
-    int y_over                  = text_area_req->height % FONT_HEIGHT;
-
-    ta_obj.max_x -= x_over;
-
-    ta_obj.text_buffer_size = ta_obj.max_x * (text_area_req->height - y_over);
-
-    LOG("X_OVER: %d, Y_OVER: %d\n", x_over, y_over);
-
-    char *file = (char *)malloc(ta_obj.text_buffer_size + 1);
-    if (file == NULL) {
+    if (region_id < 0 || region_id >= MAX_REGIONS || gfx_regions[region_id] == NULL) {
         return STATUS_ERROR;
     }
-    file[ta_obj.text_buffer_size] = '\0';
 
-    if (fd != -1) {
+    editor_t ed;
+    memset(&ed, 0, sizeof(ed));
 
-        if (fread(fd, file, ta_obj.text_buffer_size) == STATUS_ERROR) {
-            return STATUS_ERROR;
-        }
-        ta_obj.f_len          = strnlen(file, ta_obj.text_buffer_size);
-        ta_obj.f_pixel_length = ta_obj.f_len * FONT_WIDTH;
-        ta_obj.ceil_y += ta_obj.f_pixel_length < ta_obj.max_x ? 0 : (ta_obj.f_pixel_length / ta_obj.max_x) * FONT_HEIGHT;
+    gfx_region_t *entry = gfx_regions[region_id];
+    int columns         = (entry->width - entry->width % FONT_WIDTH) / FONT_WIDTH;
+    int rows            = (entry->height - entry->height % FONT_HEIGHT) / FONT_HEIGHT;
+
+    LOG("Region width: %d and height: %d\n", entry->width, entry->height);
+    LOG("Region can fit %d columns and %d rows\n", columns, rows);
+
+    if (columns <= 0 || rows <= 0) {
+        return STATUS_ERROR;
     }
 
-    print_at(region_id, ta_obj.cur_x, ta_obj.cur_y, file);
-    LOG("Current x: %d\n", ta_obj.cur_x);
-    LOG("Current y: %d\n", ta_obj.cur_y);
-    LOG("Current max_x: %d\n", ta_obj.max_x);
-    LOG("Current max_y: %d\n", ta_obj.max_y);
-    LOG("Current ceil_y: %d\n", ta_obj.ceil_y);
-    LOG("Current f_len: %d\n", ta_obj.f_len);
-    LOG("Current f_len in pixels: %d\n", ta_obj.f_pixel_length);
+    ed.region      = entry;
+    ed.column      = entry->cursor_x;
+    ed.row         = entry->cursor_y;
+    ed.column_ceil = columns * FONT_WIDTH;
+    ed.row_ceil    = rows * FONT_HEIGHT;
+    ed.cell_count  = columns * rows;
 
-    LOG("File length over x: %d\n", ta_obj.f_pixel_length < ta_obj.max_x ? 0 : ta_obj.f_pixel_length / ta_obj.max_x);
+    char *buf      = malloc((size_t)ed.cell_count + 1);
+    if (buf == NULL) {
+        return STATUS_ERROR;
+    }
 
-    char key_stroke;
-    while (1) {
-        LOG("BUFFER_POS: %d & %c\n", ta_obj.buffer_pos, file[ta_obj.buffer_pos]);
+    int bytes_read = fread(fd, buf, ed.cell_count);
+    if (bytes_read < 0) {
+        free(buf);
+        return STATUS_ERROR;
+    }
+    if (bytes_read > ed.cell_count) {
+        bytes_read = ed.cell_count;
+    }
+    buf[bytes_read]  = '\0';
 
-        gfx_fill_rect(ta_obj.cur_x, ta_obj.cur_y, FONT_WIDTH, FONT_HEIGHT, COLOR_DEEP_BLUE);
-        scan(&key_stroke);
-        gfx_fill_rect(ta_obj.cur_x, ta_obj.cur_y, FONT_WIDTH, FONT_HEIGHT, text_area_req->bg_color);
+    ed.file          = buf;
+    ed.f_len         = strlen(ed.file);
+    ed.file_position = 0;
 
-        if (ta_obj.buffer_pos < ta_obj.text_buffer_size) {
-            char file_char[2] = {file[ta_obj.buffer_pos], '\0'};
-            print_at(region_id, ta_obj.cur_x, ta_obj.cur_y, file_char);
-        }
+    LOG("Current column: %d\n", ed.column);
+    LOG("Current row: %d\n", ed.row);
+    LOG("Current column_ceil: %d\n", ed.column_ceil);
+    LOG("Current row_ceil: %d\n", ed.row_ceil);
+    LOG("Current f_len: %d\n", ed.f_len);
 
-        switch (key_stroke) {
-        case KEY_DOWN:
-            if (ta_obj.cur_y < ta_obj.ceil_y) {
-                ta_obj.cur_y += FONT_HEIGHT;
-                ta_obj.buffer_pos += (text_area_req->width / FONT_WIDTH);
-            }
-            break;
-        case KEY_UP:
-            if (ta_obj.cur_y > text_area_req->cursor_y) {
-                ta_obj.cur_y -= FONT_HEIGHT;
-                ta_obj.buffer_pos -= (text_area_req->width / FONT_WIDTH);
-            }
-            break;
-        case KEY_LEFT:
-            if (ta_obj.cur_x > text_area_req->cursor_x) {
-                ta_obj.cur_x -= FONT_WIDTH;
-                ta_obj.buffer_pos--;
-            }
-            break;
-        case KEY_RIGHT:
-            if (ta_obj.buffer_pos < ta_obj.f_len) {
-                ta_obj.cur_x += FONT_WIDTH;
-                ta_obj.buffer_pos++;
-            }
-            break;
-        case '\n':
-            if (ta_obj.cur_y += FONT_HEIGHT <= ta_obj.max_y) {
-                ta_obj.cur_y += FONT_HEIGHT;
-                ta_obj.cur_x = text_area_req->cursor_x;
-                ta_obj.buffer_pos += (text_area_req->width / FONT_WIDTH);
-            }
-            break;
-        case KEY_CTRL:
-            control_pressed = true;
-            break;
+    print_at(region_id, ed.column, ed.row, ed.file);
 
-        case '\b':
-            if (ta_obj.cur_x > text_area_req->cursor_x) {
-                gfx_fill_rect(ta_obj.cur_x, ta_obj.cur_y, FONT_WIDTH, FONT_HEIGHT, text_area_req->bg_color);
-                print_at(region_id, ta_obj.cur_x, ta_obj.cur_y, " ");
-                file[ta_obj.buffer_pos] = ' ';
-                ta_obj.cur_x -= FONT_WIDTH;
-            }
-            break;
-
-        default: {
-
-            if (control_pressed && key_stroke == 's') {
-                control_pressed = false;
-                return save_file(fd, file);
-            }
-
-            if (ta_obj.buffer_pos > ta_obj.text_buffer_size) {
-                break;
-            }
-
-            file[ta_obj.buffer_pos] = key_stroke;
-            char file_char[1]       = {file[ta_obj.buffer_pos]};
-            if (ta_obj.cur_x + FONT_WIDTH > ta_obj.max_x && ta_obj.cur_y <= ta_obj.max_y) {
-                ta_obj.cur_y += FONT_HEIGHT;
-                ta_obj.ceil_y += FONT_HEIGHT;
-                ta_obj.cur_x = text_area_req->cursor_x;
-                print_at(region_id, ta_obj.cur_x, ta_obj.cur_y, file_char);
-            } else {
-                print_at(region_id, ta_obj.cur_x, ta_obj.cur_y, file_char);
-                ta_obj.cur_x += FONT_WIDTH;
-            }
-            ta_obj.f_len++;
-            ta_obj.buffer_pos++;
-            break;
-        }
+    if (edit_loop(&ed) == STATUS_OK) {
+        if (ed.file != NULL && ed.f_len > 0) {
+            fwrite(fd, ed.file, ed.f_len);
         }
     }
 
+    free(ed.file);
     return STATUS_OK;
 }

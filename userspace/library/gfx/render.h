@@ -60,6 +60,7 @@ int gfx_draw_borders(uint32_t region_id);
 int gfx_draw_text(uint32_t region_id, const char *text, uint32_t len);
 void gfx_draw_text_at(uint32_t region_id, uint32_t x, uint32_t y, const char *str);
 void gfx_draw_text_to_region(uint32_t region_id, const char *str);
+int scroll_down(gfx_region_t *entry);
 int gfx_clear_region(uint32_t region_id);
 int gfx_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color);
 int gfx_draw_sprite(int x, int y, int width, int height, uint32_t scale, uint32_t *sprite);
