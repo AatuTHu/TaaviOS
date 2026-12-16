@@ -114,7 +114,7 @@ void show(uint32_t region_id) {
 
 void button_press(uint32_t region_id) {
     for (int i = 0; i < MAX_REGIONS; i++) {
-        if (container_list[i] != NULL && container_list[i]->region_id == region_id) {
+        if (container_list[i] != NULL && container_list[i]->region_id == region_id && container_list[i]->cb != NULL) {
             container_list[i]->cb();
             return;
         }

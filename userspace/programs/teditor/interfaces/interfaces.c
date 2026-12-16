@@ -3,7 +3,7 @@
 #include "log.h"
 #include "malloc.h"
 #include "op_sy.h"
-#include "readline.h"
+#include "render.h"
 #include "shared.h"
 #include "stand.h"
 #include "string.h"
@@ -12,120 +12,151 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-static int curret_selected_id = -1;
-static int main_req_id        = -1;
-static int b_open             = -1;
-static int b_exit             = -1;
-static bool has_initialized   = false;
+#define MAX_DIRENTS 40
+static int main_req_id = -1;
+static gfx_region_t *options[MAX_DIRENTS];
+static dirent_info_t dirents[MAX_DIRENTS];
+static int option_count = 0;
 
-static void init_widgets() {
-    main_req_id = create_container(450, 430, 0, 21, COLOR_WHITE, COLOR_DARK_GRAY);
-
-    b_open      = create_button(100, 30, 175, 200, "Open file", display_open_project);
-    b_exit      = create_button(100, 30, 175, 240, "Exit", terminate_program);
-
-    if (b_open == STATUS_ERROR || b_exit == STATUS_ERROR || main_req_id == STATUS_ERROR) {
-        terminate_program();
-    }
-}
-
-static int handle_answer(const char *answer) {
-
-    int answer_len = strlen(answer);
-
-    for (int i = 0; i < answer_len; i++) {
-        if (answer[i] == 'b') {
-            return STATUS_ERROR;
+static void free_buttons() {
+    for (int i = 0; i <= option_count; i++) {
+        if (options[i] != NULL) {
+            delete_container(options[i]->id);
         }
     }
-
-    int converted_answer = atoi(answer);
-
-    return converted_answer;
 }
 
-void display_open_project() {
+static unsigned char highlight_option_scan_for_next(int highligthed_option, uint32_t def_border_color) {
+    char c;
+    set_region_border_color(highligthed_option, COLOR_AMBER);
+    show(highligthed_option);
 
-    dirent_info_t dirents[20];
+    scan(&c);
 
+    set_region_border_color(highligthed_option, def_border_color);
+    show(highligthed_option);
+    return c;
+}
+
+static void display_open_project() {
+
+    reset_region(main_req_id);
+    option_count      = 0;
     int dirents_added = list_dirents(dirents, 20);
 
     if (dirents_added <= 0) {
-        return;
+        terminate_program();
     }
-    reset_region(main_req_id);
-    int advance_x = 175;
-    int advance_y = 200;
+
+    int advance_y = 100;
+
     for (int i = 0; i < dirents_added; i++) {
-        char number[10];
-        itoa(i, number);
-        print_at(main_req_id, advance_x, advance_y, number);
-        advance_x += strlen(number) * FONT_WIDTH;
-        print_at(main_req_id, advance_x, advance_y, " ");
-        advance_x += FONT_WIDTH;
-        print_at(main_req_id, advance_x, advance_y, dirents[i].name);
-        advance_x = 175;
-        advance_y += 18;
+        int region_id = create_button(15 * FONT_WIDTH, 2 * FONT_HEIGHT,
+                                      175, advance_y, dirents[i].name, NULL);
+
+        if (region_id == STATUS_ERROR) {
+            terminate_program();
+        }
+
+        options[i]   = gfx_regions[region_id];
+        option_count = i;
+        advance_y += 3 * FONT_HEIGHT;
+        show(options[i]->id);
     }
 
-    print_at(main_req_id, advance_x, advance_y, "B to go back\n");
-    advance_y += 18;
+    bool quit                 = false;
+    int selected              = 0;
+    uint32_t def_border_color = 0;
 
-    char buf[3];
-    const char *readline_start_msg = "Select -> ";
-    advance_x -= strlen(readline_start_msg) * FONT_WIDTH;
-    print_at(main_req_id, advance_x, advance_y, readline_start_msg);
-    advance_x += strlen(readline_start_msg) * FONT_WIDTH;
-    readline_at(main_req_id, buf, 3, advance_x, advance_y);
+    while (1) {
 
-    int selected_option = handle_answer(buf);
+        int highligthed_option = options[selected]->id;
+        char c                 = highlight_option_scan_for_next(highligthed_option, def_border_color);
 
-    if (dirents[selected_option].type == DIRECTORY) {
-        change_directory(dirents[selected_option].name, NULL);
-        display_open_project(); // <-- RECURSION;
-        return;
+        switch (c) {
+        case KEY_UP:
+            if (selected > 0) {
+                selected--;
+                def_border_color = options[selected]->border_color;
+            }
+            break;
+        case KEY_DOWN:
+            if (selected < option_count) {
+                selected++;
+                def_border_color = options[selected]->border_color;
+            }
+            break;
+        case 'q':
+            quit = true;
+            break;
+        case '\n':
+            if (dirents[selected].type == DIRECTORY) {
+                change_directory(dirents[selected].name, NULL);
+                free_buttons();
+                display_open_project(); // <-- RECURSION;
+                return;
+            }
+
+            int fd = open(dirents[selected].name, O_RDWR);
+
+            if (fd == STATUS_ERROR) {
+                LOG("Invalid file\n");
+                quit = true;
+                break;
+            }
+
+            reset_region(main_req_id);
+            open_for_edit(fd, main_req_id);
+            close(fd);
+            quit = true;
+            break;
+        }
+
+        if (quit) {
+            change_directory("../", NULL);
+            free_buttons();
+            quit = false;
+            return;
+        }
     }
-
-    int fd = open(dirents[selected_option].name, O_RDWR);
-
-    if (fd == STATUS_ERROR) {
-        LOG("Invalid file\n");
-        return;
-    }
-
-    reset_region(main_req_id);
-    open_for_edit(fd, main_req_id);
-    close(fd);
 }
 
 void display_main_view() {
 
-    if (!has_initialized) {
-        init_widgets();
+    main_req_id = create_container(450, 430, 0, 21, COLOR_WHITE, COLOR_DARK_GRAY);
+    int b_open  = create_button(100, 30, 175, 200, "Open file", display_open_project);
+    int b_exit  = create_button(100, 30, 175, 240, "Exit", terminate_program);
+
+    if (b_open == STATUS_ERROR || b_exit == STATUS_ERROR || main_req_id == STATUS_ERROR) {
+        terminate_program();
     }
 
-    char c;
+    uint32_t def_border_color = 0;
+    bool should_reset         = true;
+    int selected              = b_open;
 
     while (1) {
-        reset_region(main_req_id);
-        show(main_req_id);
-        show(b_open);
-        show(b_exit);
-        scan(&c);
+
+        if (should_reset) {
+            reset_region(main_req_id);
+            show(main_req_id);
+            show(b_open);
+            show(b_exit);
+            should_reset = false;
+        }
+
+        char c = highlight_option_scan_for_next(selected, def_border_color);
 
         switch (c) {
         case KEY_UP:
-            set_region_border_color(b_exit, COLOR_DARK_GRAY);
-            set_region_border_color(b_open, COLOR_WHITE);
-            curret_selected_id = b_open;
+            selected = b_open;
             break;
         case KEY_DOWN:
-            set_region_border_color(b_open, COLOR_DARK_GRAY);
-            set_region_border_color(b_exit, COLOR_WHITE);
-            curret_selected_id = b_exit;
+            selected = b_exit;
             break;
         case '\n':
-            button_press(curret_selected_id);
+            should_reset = true;
+            button_press(selected);
             break;
         }
     }
