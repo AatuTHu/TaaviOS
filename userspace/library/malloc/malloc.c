@@ -104,7 +104,8 @@ void free(void *ptr) {
 
     block_header_t *addr = (block_header_t *)((uint8_t *)ptr - sizeof(block_header_t));
     if (addr->magic != HEAP_MAGIC) {
-        LOG("Invalid heap magic\n");
+        LOG("Invalid heap magic: 0x%x\n", addr->magic);
+        LOG("Should be: 0x%x\n", HEAP_MAGIC);
         return;
     } else {
         block_header_t *prev    = NULL;

@@ -200,11 +200,13 @@ static int read(request_table *req) {
         return STATUS_ERROR;
     }
 
-    DEBUG_FS_TASK("[FS_TASK][READ]: Capping buffer at index: %d\n", entry->size);
-    buf[entry->size] = '\0';
-    DEBUG_FS_TASK("[FS_TASK][READ]: memcpy to req.buf with size: %d\n", entry->size);
-    memcpy(req->buf, (char *)buf, entry->size);
-    req->buffer_size = entry->size;
+    int cap = req->buffer_size < entry->size ? req->buffer_size : entry->size;
+
+    DEBUG_FS_TASK("[FS_TASK][READ]: Capping buffer at index: %d\n", cap);
+    buf[cap] = '\0';
+    DEBUG_FS_TASK("[FS_TASK][READ]: memcpy to req.buf with size: %d\n", cap);
+    memcpy(req->buf, (char *)buf, cap);
+    req->buffer_size = cap;
     kfree(buf);
     return STATUS_OK;
 }

@@ -85,7 +85,7 @@ disk:
 	@printf 'label: dos\ntype=0C, bootable\n' | sfdisk fat.img > /dev/null 2>&1
 	@mformat -i fat.img@@1M -F -v TAAVI_FAT
 	@mmd -i fat.img@@1M ::/sysbin ::/test
-	@echo "Hello from TaaviOS!" | mcopy -i fat.img@@1M - ::/test/hello.txt
+	@printf 'Hello from TaaviOS!' | mcopy -i fat.img@@1M - ::/test/hello.txt
 	@for f in $(USER_BIN)/*.elf; do \
 		if [ -f "$$f" ]; then \
 			name=$$(basename $$f .elf); \

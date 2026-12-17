@@ -3,6 +3,10 @@ ARCH ?= i686
 CC        = gcc
 AS        = nasm
 LIB_DIR   = library
+PROG_DIR = programs
+
+PROGRAMS = $(notdir $(shell find $(PROG_DIR) -mindepth 1 -maxdepth 1 -type d -not -name '.*'))
+ELFS     = $(patsubst %, $(BINDIR)/%.elf, $(PROGRAMS))
 
 ifeq ($(ARCH),x86_64)
     ARCH_CFLAGS  = -m64 -mno-red-zone -mno-sse -mno-sse2 -mno-mmx
@@ -39,43 +43,36 @@ LIB_OBJS = $(patsubst $(LIB_DIR)/%.c, $(LIBDIR)/%.o, $(LIB_SRCS))
 
 START_OBJ = $(LIBDIR)/start.o
 
-PROGRAMS = $(notdir $(shell find . -mindepth 1 -maxdepth 1 -type d \
-            -not -name '.*' \
-            -not -name '$(LIB_DIR)' \
-            -not -name 'build' \
-            -not -name '_boot' \
-            -not -name 'kernel' \
-            -not -name 'iso_root'))
+PROGRAMS = $(notdir $(shell find $(PROG_DIR) -mindepth 1 -maxdepth 1 -type d -not -name '.*'))
 ELFS     = $(patsubst %, $(BINDIR)/%.elf, $(PROGRAMS))
 
 all: $(ELFS)
 
+$(LIBDIR)/%.o: CFLAGS += -Wno-unused-function
 $(LIBDIR)/%.o: $(LIB_DIR)/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
+	@$(CC) $(CFLAGS) -c $< -o $@
 
 $(START_OBJ): $(START_SRC)
 	@mkdir -p $(LIBDIR)
-	$(AS) $(ASFLAGS) $< -o $@
+	@$(AS) $(ASFLAGS) $< -o $@
 
 .SECONDEXPANSION:
 $(BINDIR)/%.elf: $(BUILD)/%.o $(START_OBJ) $(LIB_OBJS) $(LINK_SCRIPT)
 	@mkdir -p $(BINDIR)
-	$(CC) $(LDFLAGS) -o $@ $(START_OBJ) $< $(LIB_OBJS)
+	@$(CC) $(LDFLAGS) -o $@ $(START_OBJ) $< $(LIB_OBJS)
 
-$(BUILD)/%.o: $$(shell find % -type f -name '*.c')
-	@mkdir -p $(BUILD)
+$(BUILD)/%.o: $$(shell find $(PROG_DIR)/$$* -type f -name '*.c' 2>/dev/null)
 	@mkdir -p $(BUILD)/$*-objs
-	@if [ -n "$^" ]; then \
-		for file in $^ ; do \
-			obj="$(BUILD)/$*-objs/$$(echo $$file | tr '/' '_').o" ; \
-			inc_dirs=$$(find $* -type d | sed 's/^/-I/'); \
-			$(CC) $(CFLAGS) $$inc_dirs -c $$file -o $$obj ; \
-		done; \
-		ld -m $(LD_EMU) -r $(BUILD)/$*-objs/*.o -o $@; \
-	fi
+	@rm -f $(BUILD)/$*-objs/*.o
+	@srcs="$(filter $(PROG_DIR)/$*/%,$^)"; \
+	inc_dirs=$$(find $(PROG_DIR)/$* -type d | sed 's/^/-I/'); \
+	for file in $$srcs; do \
+		obj="$(BUILD)/$*-objs/$$(echo $$file | tr '/' '_').o"; \
+		$(CC) $(CFLAGS) $$inc_dirs -c "$$file" -o "$$obj" || exit 1; \
+	done; \
+	ld -m $(LD_EMU) -r $(BUILD)/$*-objs/*.o -o $@
 	@rm -rf $(BUILD)/$*-objs
-
 clean:
 	@rm -rf build
 

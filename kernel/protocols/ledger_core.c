@@ -431,7 +431,7 @@ int ledger_add_fs_req(uint32_t caller_pid, const fs_params_pack *params) {
         memcpy(new_request->buf, params->buf, params->buffer_size);
         new_request->buffer_size              = params->buffer_size;
         new_request->buf[params->buffer_size] = '\0';
-        DEBUG_FS_TASK("[LEDGER][ADD_FS_REQUEST] buffer: %s\n", new_request->buf);
+        // DEBUG_FS_TASK("[LEDGER][ADD_FS_REQUEST] buffer: %s\n", new_request->buf);
     }
 
     // DEBUG_FS_TASK("[LEDGER][ADD_FS_REQUEST]: caller pid: %d\n", new_request->caller_pid);

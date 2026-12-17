@@ -31,7 +31,8 @@ int delete_file(const char *path);
 void write(int fd, const char *msg);
 int close(uint32_t fd);
 int mkdir(const char *path);
-int change_directory(const char *path, char *directory_name);
+int change_directory(const char *path, char *directory_name); // path -> path to directory.
+// directory_name -> Name of the directory where program landed.
 int list_dirents(dirent_info_t *out_dirents, uint32_t max_dirents);
 void idle(void);
 int get_pid(void);
