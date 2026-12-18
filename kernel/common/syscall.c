@@ -319,7 +319,7 @@ static intptr_t sys_ioctl(struct registers *r) {
     case CH_ACT_W:
         return change_keyboard_focus(p1);
     case TEST: {
-        if (ledger_add_general_req(this_core()->sched.current_pid, 0, 0, p1, p2) == STATUS_ERROR) {
+        if (ledger_add_general_req(this_core()->sched.current_pid, doc_clerk_pid, 0, p1, p2) == STATUS_ERROR) {
             break;
         }
 

@@ -58,7 +58,6 @@ typedef enum {
     RESIZE,
     TEST,
     FS,
-    GUI,
     GET_PIXADDR,
     FPS,
 } operations_t;

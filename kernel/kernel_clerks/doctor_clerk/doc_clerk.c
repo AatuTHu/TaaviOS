@@ -120,10 +120,6 @@ static void doc_handle_req(request_table *req) {
     }
 
     switch (req->request_type) {
-    case GUI:
-        req->status = (doc_test_gui(doc_clerk) == STATUS_OK) ? COMPLETE : FAILED;
-
-        break;
     case FS:
         req->status = (doc_test_filesystem(doc_clerk) == STATUS_OK) ? COMPLETE : FAILED;
         break;
