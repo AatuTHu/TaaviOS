@@ -2,11 +2,13 @@
 #include "fat32.h"
 #include "fs_clerk.h"
 #include "klog.h"
+#include "kmalloc.h"
 #include "kstring.h"
 #include "ledger.h"
 #include "sched.h"
 #include "shared.h"
 #include "task.h"
+#include <stdint.h>
 
 static dir_traversal_t *dir_map[MAX_TASKS];
 static tasks_dir_t virt_tasks_dir[MAX_TASKS];
@@ -234,7 +236,7 @@ static int open(request_table *req) {
     uint8_t file_attr         = 0;
     uint32_t starting_cluster = f32_fs.root_cluster;
     const char *path          = req->buf;
-    char filename[TASK_NAME_LENGTH];
+    char dirent_name[TASK_NAME_LENGTH];
 
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
@@ -252,7 +254,7 @@ static int open(request_table *req) {
     }
 
     if (fat32_find_cluster(starting_cluster, path, &file_cluster,
-                           &dir_cluster, &file_size, filename, &file_attr) == STATUS_ERROR) {
+                           &dir_cluster, &file_size, dirent_name, &file_attr) == STATUS_ERROR) {
         ERROR("[FS_TASK][OPEN]: Could not find file.\n");
         return STATUS_ERROR;
     }
@@ -391,7 +393,7 @@ static int close(const request_table *req) {
  * Context: While name is missleading it is used by cd command.
  * Return: STATUS_OK || STATUS_ERROR
  */
-static int find(const request_table *req) {
+static int find(request_table *req) {
     uint8_t direction         = forwards;
     uint32_t current_cluster  = 0;
     uint32_t prev_cluster     = 0;
@@ -400,7 +402,7 @@ static int find(const request_table *req) {
     uint8_t file_attr         = 0;
     uint32_t starting_cluster = f32_fs.root_cluster;
     const char *path          = req->buf;
-    char filename[TASK_NAME_LENGTH];
+    char dirent_name[TASK_NAME_LENGTH];
 
     if (strcmp(path, "../") == 0 || strcmp(path, "..") == 0) {
         direction = backwards;
@@ -414,7 +416,8 @@ static int find(const request_table *req) {
     }
 
     if (direction == forwards) {
-        if (fat32_find_cluster(starting_cluster, path, &current_cluster, &prev_cluster, &file_size, filename, &file_attr) ==
+        if (fat32_find_cluster(starting_cluster, path, &current_cluster, &prev_cluster,
+                               &file_size, (char *)dirent_name, &file_attr) ==
             STATUS_ERROR) {
             ERROR("[FS_TASK][FIND]: Could not find file.\n");
             return STATUS_ERROR;
@@ -425,11 +428,17 @@ static int find(const request_table *req) {
 
         DEBUG_FS_TASK("[FS_TASK][FIND]: current_cluster: %d\n", current_cluster);
 
-        if (fat32_find_parent_cluster(current_cluster, &prev_cluster) == STATUS_ERROR) {
+        if (fat32_find_parent_cluster(current_cluster, &prev_cluster, (char *)dirent_name) == STATUS_ERROR) {
             ERROR("[FS_TASK][FIND]: Couldnt find parent\n");
             return STATUS_ERROR;
         }
     }
+
+    uint32_t dirent_name_len = strlen(dirent_name);
+    uint32_t copy_length     = req->buffer_size < dirent_name_len ? req->buffer_size : dirent_name_len;
+    memcpy(req->buf, dirent_name, copy_length);
+    req->buf[copy_length] = '\0';
+    req->buffer_size      = copy_length;
 
     if (dir_traversal_mapper(req->caller_pid, current_cluster, prev_cluster) == STATUS_ERROR) {
         DEBUG_FS_TASK("[FS_TASK][FIND]: Making a traversal, map failed\n");
@@ -585,7 +594,7 @@ static int delete(request_table *req) {
     uint32_t file_size        = 0;
     uint8_t file_attr         = 0;
     const char *path          = req->buf;
-    char filename[TASK_NAME_LENGTH];
+    char dirent_name[9];
 
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
@@ -595,7 +604,7 @@ static int delete(request_table *req) {
     }
 
     if (fat32_find_cluster(starting_cluster, path, &out_file_cluster, &out_dir_cluster,
-                           &file_size, filename, &file_attr) == STATUS_ERROR) {
+                           &file_size, dirent_name, &file_attr) == STATUS_ERROR) {
         ERROR("[FS_TASK][DELETE]: Could not find the target cluster\n");
         return STATUS_ERROR;
     }

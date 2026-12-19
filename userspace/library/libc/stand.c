@@ -13,7 +13,6 @@
 #define forward 0
 #define backward -1
 #define MAX_PATH_LEN 128
-static char save_path[MAX_PATH_LEN];
 
 static int format_dirents(char *dirents, int dirents_size) {
     if (dirents_size <= 0 || dirents == NULL) {
@@ -69,42 +68,6 @@ static int format_dirents(char *dirents, int dirents_size) {
     return strlen(dirents);
 }
 
-static void parse_segment_from_path(const char *path, char *dir_name, int max_dir_len) {
-
-    if (dir_name == NULL) {
-        return;
-    }
-
-    int len = strlen(path);
-
-    if (len == 0) {
-        int i                = 0;
-        const char *root_str = "";
-        while (root_str[i] != '\0' && i < (max_dir_len - 1)) {
-            dir_name[i] = root_str[i];
-            i++;
-        }
-        dir_name[i] = '\0';
-        return;
-    }
-
-    int end = len - 1;
-    if (path[end] == '/')
-        end--;
-
-    int start = end;
-    while (start >= 0 && path[start] != '/') {
-        start--;
-    }
-    start++;
-
-    int count = 0;
-    for (int i = start; i <= end && count < (max_dir_len - 1); i++) {
-        dir_name[count++] = path[i];
-    }
-    dir_name[count] = '\0';
-}
-
 static fs_params_pack *fill_fs_pack(int fd, uint8_t opcode, const char *buf, uint32_t buffer_size, uint32_t flags, bool wfr) {
     fs_params_pack *params = (fs_params_pack *)malloc(sizeof(fs_params_pack));
 
@@ -131,29 +94,9 @@ int change_directory(const char *path, char *directory_name) {
         return STATUS_ERROR;
     }
 
-    if (strcmp(params->buf, "../") == 0 || strcmp(params->buf, "..") == 0) {
+    memcpy(directory_name, params->buf, strlen(params->buf));
+    directory_name[strlen(params->buf)] = '\0';
 
-        int len = strlen(save_path);
-        if (len > 0) {
-            int end = len - 1;
-            if (save_path[end] == '/')
-                end--;
-
-            while (end >= 0 && save_path[end] != '/') {
-                end--;
-            }
-
-            if (end >= 0) {
-                save_path[end] = '\0';
-            } else {
-                save_path[0] = '\0';
-            }
-        }
-    } else {
-        strcat(save_path, params->buf, MAX_PATH_LEN);
-    }
-
-    parse_segment_from_path(save_path, directory_name, MAX_PATH_LEN);
     free(params);
     return STATUS_OK;
 }

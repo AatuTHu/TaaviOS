@@ -7,19 +7,19 @@
 
 void main(void) {
 
-    sys_ioctl(TEST, FS, false);
+    sys_ioctl(TEST, FS, true);
 
-    // if (exec("/sysbin/shell") != 0)
-    //     return;
-
-    sys_yield();
-
-    if (exec("/sysbin/teditor") != 0)
+    if (exec("/sysbin/shell") != 0)
         return;
 
     sys_yield();
 
-    // if (exec("/sysbin/fs_int") != 0)
-    //    return;
+    // if (exec("/sysbin/teditor") != 0)
+    //     return;
+
+    sys_yield();
+
+    if (exec("/sysbin/fs_int") != 0)
+        return;
     sys_yield();
 }

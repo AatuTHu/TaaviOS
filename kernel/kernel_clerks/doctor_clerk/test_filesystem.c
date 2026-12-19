@@ -18,29 +18,28 @@
 
 static int make_request_fetch_results(task_t *doc_clerk, uint8_t opcode, int fd, char *buf, uint32_t buf_len, uint32_t flags, bool wfr) {
 
-    fs_params_pack *params = (fs_params_pack *)kmalloc(sizeof(fs_params_pack));
+    fs_params_pack params = {0};
+    char temp_buf[1024]   = {0};
 
-    if (params == NULL) {
+    params.buf            = buf;
+    params.fd             = fd;
+    params.opcode         = opcode;
+    params.buffer_size    = buf_len;
+    params.flags          = flags;
+    params.wfr            = wfr;
+
+    if (ledger_add_fs_req(doc_clerk_pid, &params) == STATUS_ERROR) {
         return STATUS_ERROR;
     }
 
-    params->fd          = fd;
-    params->opcode      = opcode;
-    params->buf         = buf;
-    params->buffer_size = buf_len;
-    params->flags       = flags;
-    params->wfr         = wfr;
+    int request_succeeded = STATUS_OK;
 
-    if (ledger_add_fs_req(doc_clerk_pid, params) == STATUS_ERROR) {
-        return STATUS_ERROR;
+    if (wfr) {
+        scheduler_yield(&doc_clerk->context);
+        request_succeeded = ledger_collect(doc_clerk_pid, fs_clerk_pid, temp_buf);
     }
 
-    if (!params->wfr) {
-        return STATUS_OK;
-    }
-
-    scheduler_yield(&doc_clerk->context);
-    return ledger_collect(doc_clerk_pid, fs_clerk_pid, buf);
+    return request_succeeded;
 }
 
 int doc_test_filesystem(task_t *doc_clerk) {

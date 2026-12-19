@@ -98,7 +98,7 @@ typedef struct __attribute__((packed)) {
 int fat32_init(ata_drive_t *drive, uint32_t partition_lba);
 void fat32_list_dir(uint32_t cluster, uint8_t *out_buf, uint32_t *out_size);
 int fat32_find_cluster(uint32_t starting_dir_cluster, const char *path, uint32_t *out_file_cluster, uint32_t *out_dir_cluster, uint32_t *out_size,
-                       char *out_fname, uint8_t *out_attr);
+                       char *out_dirent_name, uint8_t *out_attr);
 int fat32_read_file(uint32_t start_cluster, uint32_t size, uint8_t *buf);
 int fat32_update_dirent_size(uint32_t starting_cluster, uint32_t file_cluster,
                              uint32_t new_size);
@@ -133,7 +133,7 @@ uint8_t *__fat32_allocate_buffer();
 void __fat32_free_buffer(uint8_t *buf);
 int __fat32_walk_dir_path(const char **path, uint8_t name83[11]);
 int __fat32_link_cluster_chain(uint32_t cluster);
-int fat32_find_parent_cluster(uint32_t oprhan_cluster, uint32_t *out_parent);
+int fat32_find_parent_cluster(uint32_t oprhan_cluster, uint32_t *out_parent, char *out_dirent_name);
 
 extern fat32_fs_t f32_fs;
 

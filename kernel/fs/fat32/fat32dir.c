@@ -351,7 +351,6 @@ int fat32_create_dirent(uint32_t directory_cluster, const char *directory_name, 
         }
     }
 
-    int succeeded = 0;
     for (uint32_t i = 0; i < max_entries; i++) {
         if (dir_entry[i].name[0] == FAT32_DIRENT_FREE ||
             dir_entry[i].name[0] == FAT32_DIRENT_DELETED) {
@@ -393,17 +392,12 @@ int fat32_create_dirent(uint32_t directory_cluster, const char *directory_name, 
                 goto error_case;
             }
 
-            succeeded = 1;
             break;
         }
     }
 
     kfree(buf);
-    if (succeeded) {
-        return STATUS_OK;
-    } else {
-        return STATUS_ERROR;
-    }
+    return STATUS_OK;
 
 error_case:
     kfree(buf);

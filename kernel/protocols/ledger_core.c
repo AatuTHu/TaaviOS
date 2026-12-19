@@ -195,6 +195,7 @@ int ledger_collect(uint32_t caller_pid, uint32_t clerk_pid, char *out) {
                 req->status  = TERMINATED;
                 return key;
             }
+            case FIND:
             case LIST:
             case READ:
                 if (out != NULL) {

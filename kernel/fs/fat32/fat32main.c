@@ -21,7 +21,7 @@ fat32_fs_t f32_fs;
  * Return: STATUS_ERROR || STATUS_OK.
  */
 int fat32_find_cluster(uint32_t starting_dir_cluster, const char *path, uint32_t *out_file_cluster, uint32_t *out_dir_cluster, uint32_t *out_size,
-                       char *out_fname, uint8_t *out_attr) {
+                       char *out_dirent_name, uint8_t *out_attr) {
 
     if (path == NULL) {
         ERROR("[FAT32][FIND_CLUSTER]: Given path was invalid\n");
@@ -79,14 +79,14 @@ int fat32_find_cluster(uint32_t starting_dir_cluster, const char *path, uint32_t
         // however if it is a forward slash advance by one and mask the
         // attributes to see that it is a directory and not a file
         if (*path == '\0') {
-            memcpy(out_fname, segment, 9);
+            memcpy(out_dirent_name, segment, strlen(segment));
             *out_file_cluster = found_cluster;
             *out_size         = found_size;
             *out_attr         = found_attr;
             *out_dir_cluster  = (current_directory_cluster == 0) ? f32_fs.root_cluster : current_directory_cluster;
             DEBUG_FAT32("[FAT32][FIND_CLUSTER]: Directory cluster found: %d\n", *out_file_cluster);
             DEBUG_FAT32("[FAT32][FIND_CLUSTER]: Size: %d\n", *out_size);
-            DEBUG_FAT32("[FAT32][FIND_CLUSTER]: last segment: %s\n", out_fname);
+            DEBUG_FAT32("[FAT32][FIND_CLUSTER]: last segment: %s\n", out_dirent_name);
             return STATUS_OK;
         }
         if (path[0] == '/')
@@ -103,7 +103,7 @@ int fat32_find_cluster(uint32_t starting_dir_cluster, const char *path, uint32_t
     return STATUS_ERROR;
 }
 
-int fat32_find_parent_cluster(uint32_t oprhan_cluster, uint32_t *out_parent) {
+int fat32_find_parent_cluster(uint32_t oprhan_cluster, uint32_t *out_parent, char *out_dirent_name) {
 
     uint32_t current_directory_cluster = f32_fs.root_cluster;
     DEBUG_FAT32("[FAT32][FPC]: root_cluster : %d\n", f32_fs.root_cluster);
@@ -134,6 +134,7 @@ int fat32_find_parent_cluster(uint32_t oprhan_cluster, uint32_t *out_parent) {
 
             if (dir_ent[i].cluster_high == orphan_high && dir_ent[i].cluster_low == oprhan_low) {
                 DEBUG_FAT32("[FAT32][FPC]: Found %s\n", dir_ent[i].name);
+                memcpy(out_dirent_name, dir_ent[i].name, 9);
                 *out_parent = current_directory_cluster;
                 return STATUS_OK;
             }
