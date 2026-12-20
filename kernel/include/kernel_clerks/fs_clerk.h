@@ -34,12 +34,9 @@ typedef struct tasks_dir_t {
     uint8_t slot_used;
 } tasks_dir_t;
 
+typedef int (*fs_fn_t)(struct request_table *req);
 void fs_init(const task_t *fs_task);
 void fs_task_loop();
-// void fs_recovery();
-// void fs_wake_task(uint32_t pid);
-void fs_handle_request(request_table *req);
-void fs_maintain_virt_dir();
 
 extern fd_entry_t *fd_entry_table[MAX_FD_ENTRIES];
 
