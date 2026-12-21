@@ -7,7 +7,9 @@
 
 void main(void) {
 
-    sys_ioctl(TEST, FS, true);
+    if (sys_ioctl(TEST, FS, true) != 0) {
+        return;
+    }
 
     if (exec("/sysbin/shell") != 0)
         return;

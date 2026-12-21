@@ -269,6 +269,11 @@ void kmain() {
         panic();
     }
 
+    if (doc_test_core_sys() == STATUS_ERROR) {
+        ERROR("[CORE FUNCTIONALITY FAILED SHUTTING DOWN]");
+        return;
+    }
+
     if (run_acpi_protocol(&b_info) == STATUS_ERROR) {
         ERROR("[KERNEL]: Failed to initialize acpi\n");
         panic();

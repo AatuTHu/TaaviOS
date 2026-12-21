@@ -18,56 +18,32 @@
  * @author: A.H, 2026
  */
 
-#define FS_MAINTENANCE_INTERVAL 1000
-#define FS_OPCODE_COUNT 30
 static fs_fn_t fs_fn_table[FS_OPCODE_COUNT];
-fd_entry_t *fd_entry_table[MAX_FD_ENTRIES];
-static uint32_t maintenance_counter = 0;
+static fd_entry_t *fd_entry_table[MAX_FD_ENTRIES];
 static dir_traversal_t *dir_map[MAX_TASKS];
 static tasks_dir_t virt_tasks_dir[MAX_TASKS];
 
-/*
- * Fs_task
- * Design & Implementation: A.H, 2026
- */
-
 /**
- * dir_traversal_mapper - creates an entry of the current and previous directory clusters.
- * @param owner_pid: short description.
- * @param current_cluster: short description.
- * @param prev_cluster: short description.
+ * initialize_traversal_mapper - Allocates and zeros a new directory traversal entry.
+ * @param slot: output pointer receiving the allocated index in dir_map.
  *
  * Description:
- * This function creates an entry of tasks current and previous directories, so that directory
- * traversal dosn't have to go trough fat32. If there already is an existing entry for the owner pid
- * the existing is wiped and the new one will be made in its place
- * thus allowing a task to only ever have one directory traversal map entry
+ * Finds the first free slot in dir_map, allocates a dir_traversal_t structure on the heap,
+ * zero initializes it, and stores the pointer in dir_map[*slot].
  *
  * Return: STATUS_OK || STATUS_ERROR
  */
-static int dir_traversal_mapper(uint32_t owner_pid, uint32_t current_cluster, uint32_t prev_cluster) {
-    int slot = -1;
-
+static int initialize_traversal_mapper(int *slot) {
+    *slot = -1;
     for (int i = 0; i < MAX_TASKS; i++) {
-        if (dir_map[i] != NULL && dir_map[i]->owner_pid == owner_pid) {
-            DEBUG_FS_TASK("[FS_TASK][DIR_MAPPER]: entry found with slot: %d\n", i);
-            kfree(dir_map[i]);
-            dir_map[i] = NULL;
-            slot       = i;
+        if (dir_map[i] == NULL) {
+            *slot = i;
+            break;
         }
     }
 
-    if (slot == -1) {
-        for (int i = 0; i < MAX_TASKS; i++) {
-            if (dir_map[i] == NULL) {
-                slot = i;
-                break;
-            }
-        }
-    }
-
-    if (slot == -1) {
-        DEBUG_FS_TASK("[FS_TASK][DIR_MAPPER]: No free slots in the map\n");
+    if (*slot < 0) {
+        DEBUG_FS_TASK("[FS_TASK][DIR_MAPPER]: No free traversal slots\n");
         return STATUS_ERROR;
     }
 
@@ -78,39 +54,82 @@ static int dir_traversal_mapper(uint32_t owner_pid, uint32_t current_cluster, ui
         return STATUS_ERROR;
     }
 
-    if (prev_cluster <= 2) {
-        prev_cluster = f32_fs.root_cluster;
+    memset(entry, 0, sizeof(dir_traversal_t));
+    dir_map[*slot] = entry;
+    return STATUS_OK;
+}
+
+/**
+ * dir_traversal_mapper - Stores or appends a directory chain for a task.
+ * @param owner_pid: PID of the task owning the traversal map.
+ * @param dirent_array: array of directory entries to store.
+ * @param dirent_array_len: number of entries in dirent_array.
+ *
+ * Description:
+ * Looks up an existing dir_map entry for owner_pid or initializes a new one, then
+ * appends up to the capacity of entry->dirents and updates dirents_count.
+ *
+ * Return: STATUS_OK || STATUS_ERROR
+ */
+static int dir_traversal_mapper(uint32_t owner_pid, dirent_chain_t *dirent_array,
+                                uint32_t dirent_array_len) {
+    int slot = -1;
+
+    for (int i = 0; i < MAX_TASKS; i++) {
+        if (dir_map[i] != NULL && dir_map[i]->owner_pid == owner_pid) {
+            DEBUG_FS_TASK("[FS_TASK][DIR_MAPPER]: entry found with slot: %d\n", i);
+            slot = i;
+            break;
+        }
     }
 
+    if (slot == -1 && initialize_traversal_mapper(&slot) == STATUS_ERROR) {
+        DEBUG_FS_TASK("[FS_TASK][DIR_MAPPER]: Initializing map wen wrong\n");
+        return STATUS_ERROR;
+    }
+
+    dir_traversal_t *entry = dir_map[slot];
+    uint32_t max_entries   = (uint32_t)(sizeof(entry->dirents) / sizeof(entry->dirents[0]));
+    uint32_t base_count    = entry->dirents_count;
+
     entry->owner_pid       = owner_pid;
-    entry->current_cluster = current_cluster;
-    entry->prev_cluster    = prev_cluster;
 
-    DEBUG_FS_TASK("[FS_TASK][MAPPER]: owner_pid: %d\n", owner_pid);
-    DEBUG_FS_TASK("[FS_TASK][MAPPER]: current_cluster: %d\n", current_cluster);
-    DEBUG_FS_TASK("[FS_TASK][MAPPER]: prev_cluster: %d\n", prev_cluster);
+    uint32_t slots_filled  = max_entries - base_count;
+    uint32_t copy_count    = dirent_array_len < slots_filled ? dirent_array_len : slots_filled;
 
-    dir_map[slot] = entry;
+    if (copy_count > 0 && dirent_array != NULL) {
+        memcpy(&entry->dirents[base_count], dirent_array, copy_count * sizeof(dirent_chain_t));
+    }
+
+    entry->dirents_count = base_count + copy_count;
+    DEBUG_FS_TASK("[FS_TASK][MAPPER]: owner_pid: %d, dirents_count: %d\n",
+                  owner_pid, entry->dirents_count);
 
     return STATUS_OK;
 }
+
 /**
- * dir_get_direction - Fetches dir traversal entry.
- * @param owner_pid: short description.
+ * dir_get_direction - Fetches the directory traversal entry for a task.
+ * @param owner_pid: PID of the task to look up.
  *
  * Description:
- * Function searches for the dir traversal entry info of given owner_pid param.
+ * Scans dir_map for an active entry matching owner_pid so callers can resolve the
+ * task's current working directory cluster.
  *
- * Context: It is beneficial to what is the current working directory to navigate clusters more easily.
- * Return: pointer to an dir_map entry || NULL
+ * Return: pointer to dir_traversal_t || NULL
  */
-static dir_traversal_t *
-dir_get_direction(uint32_t owner_pid) {
+static dir_traversal_t *dir_get_direction(uint32_t owner_pid) {
     for (int i = 0; i < MAX_TASKS; i++) {
         if (dir_map[i] != NULL && dir_map[i]->owner_pid == owner_pid) {
-            DEBUG_FS_TASK("[FS_TASK][GET_DIRECTION]: directions found!\n");
-            DEBUG_FS_TASK("[FS_TASK][GET_DIRECTION]: Current cluster %d\n", dir_map[i]->current_cluster);
-            DEBUG_FS_TASK("[FS_TASK][GET_DIRECTION]: Prev_cluster %d\n", dir_map[i]->prev_cluster);
+            DEBUG_FS_TASK("[FS_TASK][GET_DIRECTION]: directions found. Directions length %d!\n", dir_map[i]->dirents_count);
+
+            for (uint32_t j = 0; j < dir_map[i]->dirents_count; j++) {
+                dirent_chain_t entry = dir_map[i]->dirents[j];
+                DEBUG_FS_TASK("[FS_TASK][GET_DIRECTION]: index %d, ", j);
+                DEBUG_FS_TASK("file_cluster %d, ", entry.file_cluster);
+                DEBUG_FS_TASK("dir_cluster  %d\n", entry.dir_cluster);
+            }
+
             return dir_map[i];
         }
     }
@@ -119,23 +138,25 @@ dir_get_direction(uint32_t owner_pid) {
 }
 
 /**
- * fs_alloc_fd - Creates an fd table entry of opened file.
- * @param owner_pid: short description.
- * @param file_cluster: short description.
- * @param dir_cluster: short description.
- * @param size: short description.
- * @param flags: short description.
- * @param file_attr: short description.
+ * fs_alloc_fd - Creates an fd table entry for an opened file.
+ * @param owner_pid: PID of the task opening the file.
+ * @param file_cluster: starting cluster of the file.
+ * @param dir_cluster: cluster of the parent directory.
+ * @param size: file size in bytes.
+ * @param flags: open flags (such as O_APPEND or O_RDONLY).
+ * @param file_attr: FAT32 attribute byte of the entry.
  *
  * Description:
- * This function creates an entry of an opened file, filling it with metadata of the file.
+ * Allocates a free slot in fd_entry_table, populates file metadata and initial offset,
+ * and returns the allocated descriptor index.
  *
  * Return: index of the entry || STATUS_ERROR
  */
 static int fs_alloc_fd(uint32_t owner_pid, uint32_t file_cluster, uint32_t dir_cluster, uint32_t size,
                        uint32_t flags, uint8_t file_attr) {
     int slot = -1;
-    for (int i = free_starting_slot; i < MAX_FD_ENTRIES; i++) {
+
+    for (int i = 2; i < MAX_FD_ENTRIES; i++) {
         if (fd_entry_table[i] == NULL) {
             slot = i;
             break;
@@ -181,23 +202,16 @@ static int fs_alloc_fd(uint32_t owner_pid, uint32_t file_cluster, uint32_t dir_c
 }
 
 /**
- * read - Reads opened file.
- * @param req: pointer to an request_table entry
+ * read - Reads an opened file into the request buffer.
+ * @param req: pointer to a request_table entry.
  *
  * Description:
- * This file reads to a local buffer the contents of a file that is opened.
- * should a file not be opened or allocating a local buffer fail the function aborts the request.
- * if the read is succesfull the input stream is capped at the read size with '\0' and then
- * copied to request_table req->buf buffer. Then the actual read size is saved to req-> buffer_size.
+ * Looks up the fd entry from req->struct_key, allocates a temporary buffer, reads the
+ * FAT32 file contents, caps the copy to req->buffer_size, and updates req->buffer_size.
  *
  * Return: STATUS_OK || STATUS_ERROR
  */
 static int read(request_table *req) {
-
-    /*
-     * Dont fucking touch this function ever again.
-     */
-
     const fd_entry_t *entry = fd_entry_table[req->struct_key];
     if (entry == NULL) {
         ERROR("[FS_TASK][READ]: entry not found\n");
@@ -228,19 +242,13 @@ static int read(request_table *req) {
 }
 
 /**
- * open - Opens a file at the end of the given path.
- * @param req: pointer to an request_table entry
+ * open - Opens or creates a file relative to the task's traversal map or root.
+ * @param req: pointer to a request_table entry.
  *
  * Description:
- * This function opens a file at the end of the given path that comes from request_table req->path field.
- * before opening the file it tries to check if there is a directory_tarversal entry for the requester.
- * If there is the starting cluster will be the one found from there. Otherwise it will use the root cluster.
- * If the file is found the function creates an fd entry of it and places the fd number to req->struct_key field.
+ * Resolves the starting cluster from dir_map if available, creates a new archive entry
+ * when O_CREAT is set, or locates the file, rejects directories, and allocates an fd.
  *
- * If req->flags is o_creat this function creates a directory entry with file attributes. Then
- * returns 0 if the dirent creation succeedes.
- *
- * Context: Why was it made, when to call it.
  * Return: STATUS_OK || STATUS_ERROR
  */
 static int open(request_table *req) {
@@ -254,8 +262,8 @@ static int open(request_table *req) {
 
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
-    if (map != NULL) {
-        starting_cluster = map->current_cluster;
+    if (map != NULL && map->dirents_count > 0) {
+        starting_cluster = map->dirents[map->dirents_count - 1].file_cluster;
     }
 
     if (req->flags == O_CREAT) {
@@ -289,13 +297,12 @@ static int open(request_table *req) {
 }
 
 /**
- * create - Creates a directory entry.
- * @param req: pointer to an request_table entry
+ * create - Creates a directory entry or chain under the task's base directory.
+ * @param req: pointer to a request_table entry.
  *
  * Description:
- * This function creates a directory entry. It decides between making one directory
- * and making a chaing of directories by the buffer_size. As a path string comes from userspace
- * if the path is longer than 8 chars (max lenght of the dir name) it makes a chain of directories
+ * Uses the caller's last mapped directory cluster (or root) and calls fat32_mkdirp when
+ * req->buffer_size exceeds 8, otherwise fat32_create_dirent for a single directory.
  *
  * Return: STATUS_OK || STATUS_ERROR
  */
@@ -304,9 +311,9 @@ static int create(request_table *req) {
     uint32_t base_directory    = f32_fs.root_cluster;
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
-    if (map != NULL) {
-        DEBUG_FS_TASK("[FS_TASK][CREATE]: Using base_directory_cluster: %d\n", map->current_cluster);
-        base_directory = map->current_cluster;
+    if (map != NULL && map->dirents_count > 0) {
+        base_directory = map->dirents[map->dirents_count - 1].file_cluster;
+        DEBUG_FS_TASK("[FS_TASK][CREATE]: Using base_directory_cluster: %d\n", base_directory);
     }
 
     if (req->buffer_size > 8) {
@@ -325,14 +332,12 @@ static int create(request_table *req) {
 }
 
 /**
- * write - Writes to a file.
- * @param req: pointer to an request_table entry
+ * write - Writes req->buf to an opened file and updates directory metadata.
+ * @param req: pointer to a request_table entry.
  *
  * Description:
- * This function writes the contents of req->buf to an opened file.
- * First it looks for the fd entry that holds the file metadata. If found
- * it checks if the requester is allowed to write to the file. after that
- * the contents are written. If succesfull then the directory metadata is updated
+ * Validates the fd entry and write permissions, writes data at curr_offset, updates
+ * curr_offset and size (appending or overwriting), and syncs the directory entry size.
  *
  * Return: STATUS_OK || STATUS_ERROR
  */
@@ -375,11 +380,11 @@ static int write(request_table *req) {
 }
 
 /**
- * close - closes the opened file.
- * @param req: pointer to an request_table entry
+ * close - Closes and frees an opened file descriptor entry.
+ * @param req: pointer to a request_table entry.
  *
  * Description:
- * This function closes and frees fd entry of opened file
+ * Removes the fd_entry_table slot referenced by req->struct_key and frees its memory.
  *
  * Return: STATUS_OK || STATUS_ERROR
  */
@@ -397,64 +402,103 @@ static int close(request_table *req) {
 }
 
 /**
- * find - finds a directory of the given path.
- * @param req: pointer to an request_table entry
+ * handle_backwards_movement * Pops one directory level from a task's traversal map.
+ * @param map: pointer to the task's dir_traversal_t entry (may be NULL).
+ * @param req: pointer to a request_table entry receiving the new directory name.
  *
  * Description:
- * This function tries to find the next file based on the current working directory
- * either going backwards or going forwards
+ * Steps back toward root for ".." / "../" requests by decrementing dirents_count,
+ * resetting to root when empty, and copying the parent directory name into req->buf.
  *
- * Context: While name is missleading it is used by cd command.
+ * Return: STATUS_OK
+ */
+static int handle_backwards_movement(dir_traversal_t *map, request_table *req) {
+    const char *root_name = " ";
+    uint32_t copy_len     = req->buffer_size < 1 ? req->buffer_size : 1;
+    if (map == NULL || map->dirents_count == 0) {
+        memcpy(req->buf, root_name, copy_len);
+        req->buf[copy_len] = '\0';
+        req->buffer_size   = copy_len;
+        return STATUS_OK;
+    }
+
+    map->dirents_count--;
+
+    if (map->dirents_count == 0) {
+        memset(map->dirents, 0, sizeof(map->dirents));
+        memcpy(req->buf, root_name, copy_len);
+        req->buf[copy_len] = '\0';
+        req->buffer_size   = copy_len;
+        DEBUG_FS_TASK("[FS_TASK][FIND]: Moved back to root cluster %d\n", f32_fs.root_cluster);
+        return STATUS_OK;
+    }
+
+    uint32_t prev_dir     = map->dirents_count - 1;
+    uint32_t dir_name_len = strlen((char *)map->dirents[prev_dir].name);
+    copy_len              = req->buffer_size < dir_name_len ? req->buffer_size : dir_name_len;
+    memcpy(req->buf, map->dirents[prev_dir].name, copy_len);
+    req->buf[copy_len] = '\0';
+    req->buffer_size   = copy_len;
+
+    DEBUG_FS_TASK("[FS_TASK][FIND]: Moved back to %s, cluster: %d\n",
+                  map->dirents[prev_dir].name, map->dirents[prev_dir].file_cluster);
+    return STATUS_OK;
+}
+
+/**
+ * find - Resolves directory navigation and updates the traversal map.
+ * @param req: pointer to a request_table entry.
+ *
+ * Description:
+ * Delegates ".." and "../" to handle_backwards_movement; otherwise searches FAT32 from
+ * the current mapped cluster (or root), writes the final segment name to req->buf, and
+ * records the chain in dir_map.
+ *
  * Return: STATUS_OK || STATUS_ERROR
  */
 static int find(request_table *req) {
-    uint8_t direction         = forwards;
-    uint32_t current_cluster  = 0;
-    uint32_t prev_cluster     = 0;
-
-    uint32_t file_size        = 0;
-    uint8_t file_attr         = 0;
     uint32_t starting_cluster = f32_fs.root_cluster;
     const char *path          = req->buf;
-    char dirent_name[TASK_NAME_LENGTH];
 
+    dir_traversal_t *map      = dir_get_direction(req->caller_pid);
     if (strcmp(path, "../") == 0 || strcmp(path, "..") == 0) {
-        direction = backwards;
+        return handle_backwards_movement(map, req);
     }
 
-    const dir_traversal_t *map = dir_get_direction(req->caller_pid);
-
-    if (map != NULL) {
-        DEBUG_FS_TASK("[FS_TASK][FIND]: directions found. starting cluster %d\n", map->current_cluster);
-        starting_cluster = map->current_cluster;
+    if (map != NULL && map->dirents_count > 0) {
+        starting_cluster = map->dirents[map->dirents_count - 1].file_cluster;
+        DEBUG_FS_TASK("[FS_TASK][FIND]: directions found. starting cluster %d\n", starting_cluster);
     }
 
-    if (direction == forwards) {
-        if (fat32_find_cluster(starting_cluster, path, &current_cluster, &prev_cluster,
-                               &file_size, (char *)dirent_name, &file_attr) ==
-            STATUS_ERROR) {
-            ERROR("[FS_TASK][FIND]: Could not find file.\n");
-            return STATUS_ERROR;
-        }
-    } else if (direction == backwards && map != NULL) {
-        DEBUG_FS_TASK("[FS_TASK][FIND]: Going backwards\n");
-        current_cluster = map->prev_cluster;
+    dirent_chain_t dirents[FS_MAX_DIRENTS];
+    uint32_t dirents_len = 0;
 
-        DEBUG_FS_TASK("[FS_TASK][FIND]: current_cluster: %d\n", current_cluster);
-
-        if (fat32_find_parent_cluster(current_cluster, &prev_cluster, (char *)dirent_name) == STATUS_ERROR) {
-            ERROR("[FS_TASK][FIND]: Couldnt find parent\n");
-            return STATUS_ERROR;
-        }
+    if (fat32_find_dirent(starting_cluster, path, dirents, &dirents_len, FS_MAX_DIRENTS) == STATUS_ERROR) {
+        ERROR("[FS_TASK][FIND]: Could not find dirent\n");
+        return STATUS_ERROR;
     }
 
-    uint32_t dirent_name_len = strlen(dirent_name);
+    if (dirents_len == 0) {
+        ERROR("[FS_TASK][FIND]: Empty dirents chain\n");
+        return STATUS_ERROR;
+    }
+
+    DEBUG_FS_TASK("[FS_TASK][FIND]: Dirents length: %d\n", dirents_len);
+    for (uint32_t i = 0; i < dirents_len; i++) {
+        DEBUG_FS_TASK("[FS_TASK][FIND]: dirent name: %s\n", dirents[i].name);
+        DEBUG_FS_TASK("[FS_TASK][FIND]: file_cluster: %d\n", dirents[i].file_cluster);
+        DEBUG_FS_TASK("[FS_TASK][FIND]: dir_cluster: %d\n", dirents[i].dir_cluster);
+    }
+
+    // Target is always the last one in the array. Trust me bro.
+    uint32_t target          = dirents_len - 1;
+    uint32_t dirent_name_len = strlen((char *)dirents[target].name);
     uint32_t copy_length     = req->buffer_size < dirent_name_len ? req->buffer_size : dirent_name_len;
-    memcpy(req->buf, dirent_name, copy_length);
+    memcpy(req->buf, dirents[target].name, copy_length);
     req->buf[copy_length] = '\0';
     req->buffer_size      = copy_length;
 
-    if (dir_traversal_mapper(req->caller_pid, current_cluster, prev_cluster) == STATUS_ERROR) {
+    if (dir_traversal_mapper(req->caller_pid, dirents, dirents_len) == STATUS_ERROR) {
         DEBUG_FS_TASK("[FS_TASK][FIND]: Making a traversal, map failed\n");
         return STATUS_ERROR;
     }
@@ -544,9 +588,9 @@ static int list(request_table *req) {
     uint32_t read_size         = 0;
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
-    if (map != NULL) {
-        DEBUG_FS_TASK("[FS_TASK][LIST]: directions found. starting cluster %d\n", map->current_cluster);
-        base_cluster = map->current_cluster;
+    if (map != NULL && map->dirents_count > 0) {
+        base_cluster = map->dirents[map->dirents_count - 1].file_cluster;
+        DEBUG_FS_TASK("[FS_TASK][LIST]: directions found. starting cluster %d\n", base_cluster);
     }
 
     uint8_t *names_buffer = (uint8_t *)kmalloc(req->buffer_size);
@@ -604,48 +648,77 @@ static int free(request_table *req) {
     return STATUS_OK;
 }
 
+/**
+ * delete - Deletes a directory entry by path or the caller's current mapped entry.
+ * @param req: pointer to a request_table entry.
+ *
+ * Description:
+ * Uses the caller's mapped directory cluster as starting_cluster, resolves req->buf via
+ * fat32_find_dirent (or falls back to the mapped entry when path is empty), and removes it.
+ *
+ * Return: STATUS_OK || STATUS_ERROR
+ */
 static int delete(request_table *req) {
     DEBUG_FS_TASK("[FS_TASK][DELETE]: Deleting directory entry: %s\n", req->buf);
-    uint32_t starting_cluster = f32_fs.root_cluster;
-    uint32_t out_file_cluster = 0;
-    uint32_t out_dir_cluster  = 0;
-    uint32_t file_size        = 0;
-    uint8_t file_attr         = 0;
-    const char *path          = req->buf;
-    char dirent_name[9];
+    uint32_t starting_cluster  = f32_fs.root_cluster;
+    uint32_t out_file_cluster  = 0;
+    uint32_t out_dir_cluster   = 0;
+    const char *path           = req->buf;
 
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
-    if (map != NULL) {
-        DEBUG_FS_TASK("[FS_TASK][DELETE]: directions found. starting cluster %d\n", map->current_cluster);
-        starting_cluster = map->current_cluster;
+    if (map != NULL && map->dirents_count > 0) {
+        starting_cluster = map->dirents[map->dirents_count - 1].file_cluster;
+        DEBUG_FS_TASK("[FS_TASK][DELETE]: directions found. starting cluster %d\n", starting_cluster);
     }
 
-    if (fat32_find_cluster(starting_cluster, path, &out_file_cluster, &out_dir_cluster,
-                           &file_size, dirent_name, &file_attr) == STATUS_ERROR) {
-        ERROR("[FS_TASK][DELETE]: Could not find the target cluster\n");
+    if (path == NULL || path[0] == '\0') {
+        if (map == NULL || map->dirents_count == 0) {
+            ERROR("[FS_TASK][DELETE]: No target entry to delete\n");
+            return STATUS_ERROR;
+        }
+        out_file_cluster = map->dirents[map->dirents_count - 1].file_cluster;
+        out_dir_cluster  = map->dirents[map->dirents_count - 1].dir_cluster;
+
+        if (fat32_delete_dirent(out_file_cluster, out_dir_cluster) == STATUS_ERROR) {
+            ERROR("[FS_TASK][DELETE]: Failed to delete entry.\n");
+            return STATUS_ERROR;
+        }
+    }
+
+    dirent_chain_t dirents[FS_MAX_DIRENTS];
+    uint32_t dirents_len = 0;
+
+    if (fat32_find_dirent(starting_cluster, path,
+                          dirents, &dirents_len, FS_MAX_DIRENTS) == STATUS_ERROR ||
+        dirents_len == 0) {
+        ERROR("[FS_TASK][DELETE]: Could not find dirent\n");
         return STATUS_ERROR;
     }
+
+    out_file_cluster = dirents[dirents_len - 1].file_cluster;
+    out_dir_cluster  = dirents[dirents_len - 1].dir_cluster;
+    DEBUG_FS_TASK("[FS_TASK][DELETE]: target file_cluster %d, dir_cluster %d\n",
+                  out_file_cluster, out_dir_cluster);
 
     if (fat32_delete_dirent(out_file_cluster, out_dir_cluster) == STATUS_ERROR) {
         ERROR("[FS_TASK][DELETE]: Failed to delete entry.\n");
         return STATUS_ERROR;
     }
 
-    DEBUG_FS_TASK("[FS_TASK][DELETE]: Target deleted\n");
+    // DEBUG_FS_TASK("[FS_TASK][DELETE]: Target deleted\n");
     return STATUS_OK;
 }
 
 /**
- * fs_handle_request - Dispatches incoming file system requests.
- * @param req: pointer to an request_table entry
+ * fs_handle_request - Dispatches an incoming filesystem request.
+ * @param req: pointer to a request_table entry.
  *
  * Description:
- * This function processes requests sent to the file system task. It intercepts requests for
- * virtual paths like SYS_INFO/TASKS first, then falls back to a switch-case structure to execute
- * the appropriate file operation handler. It updates the request status and wakes up the caller.
+ * Validates the request opcode and handler, executes the operation, updates status and
+ * priority, and wakes the caller if wfr is set.
  *
- * Context: The main entry point for the file system server task loop.
+ * Return: void
  */
 static void fs_handle_request(request_table *req) {
     task_t *fs_task = task_get(fs_clerk_pid);
@@ -682,7 +755,7 @@ static void fs_handle_request(request_table *req) {
  */
 void fs_maintain_virt_dir() {
 
-    DEBUG_FS_TASK("[FS_TASK][M_VIRT_DIR]: Maintaining virtual directory\n");
+    // DEBUG_FS_TASK("[FS_TASK][M_VIRT_DIR]: Maintaining virtual directory\n");
     memset(virt_tasks_dir, 0, sizeof(virt_tasks_dir));
 
     for (int i = 0; i < MAX_TASKS; i++) {
@@ -698,7 +771,7 @@ void fs_maintain_virt_dir() {
         virt_tasks_dir[i].name[sizeof(virt_tasks_dir[i].name) - 1] = '\0';
 
         virt_tasks_dir[i].slot_used                                = 1;
-        DEBUG_FS_TASK("[FS_TASK][M_VIRT_DIR]: Added %d - %s to virtual directory\n", virt_tasks_dir[i].pid, virt_tasks_dir[i].name);
+        // DEBUG_FS_TASK("[FS_TASK][M_VIRT_DIR]: Added %d - %s to virtual directory\n", virt_tasks_dir[i].pid, virt_tasks_dir[i].name);
     }
 }
 
@@ -722,10 +795,7 @@ void fs_task_loop() {
             }
         }
 
-        if (++maintenance_counter >= FS_MAINTENANCE_INTERVAL) {
-            fs_maintain_virt_dir();
-            maintenance_counter = 0;
-        }
+        fs_maintain_virt_dir();
 
         blankie_activate(fs_clerk_pid);
     }
@@ -753,7 +823,7 @@ void fs_init(const task_t *fs_clerk) {
 #else
     blankie_register(fs_clerk_pid, fs_clerk->context.eip, fs_clerk->kernel_stack);
 #endif
-    memset(fs_fn_table, 0, FS_OPCODE_COUNT);
+    memset(fs_fn_table, 0, sizeof(fs_fn_table));
     fs_fn_table[FREE]   = free;
     fs_fn_table[OPEN]   = open;
     fs_fn_table[READ]   = read;

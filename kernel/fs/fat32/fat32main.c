@@ -1,9 +1,103 @@
 #include "ata.h"
+#include "config.h"
 #include "fat32.h"
 #include "klog.h"
 #include <stdint.h>
 
 fat32_fs_t f32_fs;
+
+/**
+ * __fat32_find_cluster() - Finds the specific file.
+ *
+ * @path:        holds the route of the file
+ * @out_file_cluster: after the function this should hold the root cluster of the file
+ * @out_dir_cluster: on success this hold the files directory cluster
+ * @out_size:    after the function this should hold the size of the file
+ *
+ * Description:
+ * Searches for a file using the given path. Deconstructs the path into segments
+ * and gontinues to next directory by using those segments if the file was not
+ * found sooner.
+ *
+ * Return: STATUS_ERROR || STATUS_OK.
+ */
+int fat32_find_dirent(uint32_t starting_dir_cluster, const char *path, dirent_chain_t *dirents_array, uint32_t *dirent_length, uint32_t array_size) {
+
+    if (path == NULL || dirents_array == NULL || dirent_length == NULL || array_size == 0) {
+        ERROR("[FAT32][FIND_CLUSTER]: Given path was invalid\n");
+        return STATUS_ERROR;
+    }
+
+    uint32_t current_directory_cluster = starting_dir_cluster;
+    uint32_t found_cluster = 0, found_size = 0, count = 0;
+    uint8_t found_attr = 0;
+    uint8_t name83[11];
+
+    if (path[0] == '/')
+        path++;
+
+    while (*path) {
+        char segment[13];
+        uint8_t index = 0;
+
+        while (index < 12) {
+            if (path[index] == '\0' || path[index] == '/') {
+                break;
+            }
+            segment[index] = path[index];
+            index++;
+        }
+        segment[index] = '\0';
+        path += index;
+
+        if (__fat32_format_83(segment, name83) == STATUS_ERROR) {
+            ERROR("[FAT32][FIND_CLUSTER]: was Unable to format the filename\n");
+            return STATUS_ERROR;
+        }
+
+        if (__fat32_search_dir(current_directory_cluster, name83,
+                               &found_cluster, &found_size,
+                               &found_attr) == STATUS_ERROR) {
+            ERROR("[FAT32][FIND_CLUSTER]: Unable to find the directory\n");
+            return STATUS_ERROR;
+        }
+
+        /*if (!(found_attr & FAT32_ATTR_DIRECTORY)) {
+            ERROR("[FAT32][FIND_CLUSTER]: Found invalid attributes\n");
+            return STATUS_ERROR;
+        }*/
+
+        if (count >= array_size) {
+            ERROR("[FAT32][FIND_CLUSTER]: Given array was too small\n");
+            return STATUS_ERROR;
+        }
+
+        size_t name_cap = sizeof(dirents_array[count].name);
+        size_t seg_len  = strlen(segment);
+        if (seg_len >= name_cap) {
+            seg_len = name_cap - 1;
+        }
+        memset(dirents_array[count].name, 0, name_cap);
+        memcpy(dirents_array[count].name, segment, seg_len);
+        dirents_array[count].name[seg_len] = '\0';
+
+        dirents_array[count].size          = found_size;
+        dirents_array[count].attributes    = found_attr;
+        dirents_array[count].file_cluster  = found_cluster;
+        dirents_array[count].dir_cluster   = (current_directory_cluster == 0) ? f32_fs.root_cluster : current_directory_cluster;
+        count++;
+
+        if (*path == '\0') {
+            *dirent_length = count;
+            return STATUS_OK;
+        }
+        if (path[0] == '/')
+            path++;
+        current_directory_cluster = found_cluster;
+    }
+
+    return STATUS_ERROR;
+}
 
 /**
  * __fat32_find_cluster() - Finds the specific file.
@@ -101,54 +195,6 @@ int fat32_find_cluster(uint32_t starting_dir_cluster, const char *path, uint32_t
     }
 
     return STATUS_ERROR;
-}
-
-int fat32_find_parent_cluster(uint32_t oprhan_cluster, uint32_t *out_parent, char *out_dirent_name) {
-
-    uint32_t current_directory_cluster = f32_fs.root_cluster;
-    DEBUG_FAT32("[FAT32][FPC]: root_cluster : %d\n", f32_fs.root_cluster);
-    uint8_t *buf = __fat32_allocate_buffer();
-    if (buf == INVALID_BUFFER) {
-        ERROR("[FAT32][FPC]: Buffer alloc failed\n");
-        return STATUS_ERROR;
-    }
-
-    while (1) {
-        if (__fat32_read_cluster(current_directory_cluster, buf) == STATUS_ERROR) {
-            ERROR("[FAT32][FPC]: failed to read cluster\n");
-            return STATUS_ERROR;
-        }
-
-        if (current_directory_cluster == oprhan_cluster) {
-            DEBUG_FAT32("[FAT32][FPC]: Current clusters parent is the root cluster\n");
-            return STATUS_OK;
-        }
-
-        const fat32_dirent_t *dir_ent = (fat32_dirent_t *)buf;
-        uint32_t max_entry_length     = __fat32_calculate_max_dir_entries();
-
-        for (uint32_t i = 0; i < max_entry_length; i++) {
-
-            uint32_t oprhan_low  = oprhan_cluster & 0xFFFF;
-            uint32_t orphan_high = (oprhan_cluster >> 16) & 0xFFFF;
-
-            if (dir_ent[i].cluster_high == orphan_high && dir_ent[i].cluster_low == oprhan_low) {
-                DEBUG_FAT32("[FAT32][FPC]: Found %s\n", dir_ent[i].name);
-                memcpy(out_dirent_name, dir_ent[i].name, 9);
-                *out_parent = current_directory_cluster;
-                return STATUS_OK;
-            }
-        }
-
-        uint32_t next = __fat32_next_cluster(current_directory_cluster);
-
-        if (next >= FAT32_CLUSTER_EOC_MIN) {
-            ERROR("[FAT32][FPC]: Cluster was end of the chain\n");
-            return STATUS_ERROR;
-        }
-
-        current_directory_cluster = next;
-    }
 }
 
 // constucts a fat table of from the partition lba
