@@ -1,6 +1,7 @@
 #include "kmalloc.h"
 #include "config.h"
 #include "klog.h"
+#include "kstring.h"
 #include "spinlock.h"
 #include "vmm.h"
 #include <stddef.h>
@@ -9,7 +10,6 @@
 #endif
 #include <stdint.h>
 
-static spinlock_t heap_lock      = SPINLOCK_INIT("heap");
 /**
  * Heap allocator
  * Design & Implementation:
@@ -17,6 +17,7 @@ static spinlock_t heap_lock      = SPINLOCK_INIT("heap");
  * @author: A.H, 2026
  */
 
+static spinlock_t heap_lock      = SPINLOCK_INIT("heap");
 static block_header_t *free_list = NULL;
 static uintptr_t remaining_heap_size;
 static uintptr_t current_heap_ceiling = 0;
@@ -200,6 +201,28 @@ void *__kmalloc(uintptr_t size) {
     return NULL;
 }
 
+static void *__krealloc(void *ptr, uintptr_t size) {
+
+    block_header_t *b_ptr = (block_header_t *)ptr;
+
+    if (b_ptr->size == size) {
+        return ptr;
+    }
+
+    void *temp_ptr = __kmalloc(size);
+
+    if (temp_ptr == NULL) {
+        ERROR("[KREALLOC]: Could not allocate new poiner\n");
+        return NULL;
+    }
+    int copy_size = size < b_ptr->size ? size : b_ptr->size;
+    memcpy(temp_ptr, ptr, copy_size);
+    DEBUG_KMALLOC("[KREALLOC]: Old pointer freed from: 0x%x\n", ptr);
+    __kfree(ptr);
+    DEBUG_KMALLOC("[KREALLOC]: New pointer allocated at: 0x%x\n", temp_ptr);
+    return temp_ptr;
+}
+
 void *kmalloc(uintptr_t size) {
 
     if (size == 0) {
@@ -217,6 +240,22 @@ int kfree(void *ptr) {
         return STATUS_ERROR;
     uintptr_t flags = spin_lock_disable_all_intr(&heap_lock);
     int res         = __kfree(ptr);
+    spin_unlock_restore_all_intr(&heap_lock, flags);
+    return res;
+}
+
+void *krealloc(void *ptr, uintptr_t size) {
+    if (ptr == NULL) {
+        return kmalloc(size);
+    }
+
+    if (size == 0) {
+        kfree(ptr);
+        return NULL;
+    }
+
+    uintptr_t flags = spin_lock_disable_all_intr(&heap_lock);
+    void *res       = __krealloc(ptr, size);
     spin_unlock_restore_all_intr(&heap_lock, flags);
     return res;
 }

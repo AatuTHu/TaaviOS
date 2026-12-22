@@ -33,7 +33,7 @@
 #define FAT32_ATTR_VOLUME_ID 0x08
 #define FAT32_ATTR_DIRECTORY 0x10
 #define FAT32_ATTR_ARCHIVE 0x20
-#define FAT32_ATTR_LFN 0x0F
+#define FAT32_ATTR_LFN FAT32_LONG_FILE_NAME
 
 /* 8.3 formatting */
 #define FAT32_83_PAD 0x20
@@ -104,24 +104,18 @@ typedef struct {
     uint32_t size;
 } dirent_chain_t;
 
-/* Read */
 int fat32_init(ata_drive_t *drive, uint32_t partition_lba);
 void fat32_list_dir(uint32_t cluster, uint8_t *out_buf, uint32_t *out_size);
 int fat32_find_cluster(uint32_t starting_dir_cluster, const char *path, uint32_t *out_file_cluster, uint32_t *out_dir_cluster, uint32_t *out_size,
                        char *out_dirent_name, uint8_t *out_attr);
 int fat32_read_file(uint32_t start_cluster, uint32_t size, uint8_t *buf);
-int fat32_update_dirent_size(uint32_t starting_cluster, uint32_t file_cluster,
-                             uint32_t new_size);
+int fat32_update_dirent_size(uint32_t starting_cluster, uint32_t file_cluster, uint32_t new_size);
 int fat32_find_dirent(uint32_t starting_dir_cluster, const char *path, dirent_chain_t *dirents_array, uint32_t *dirent_length, uint32_t array_size);
-
-/* Write */
 uint32_t fat32_write_file(const uint8_t *buf, uint32_t size);
 int fat32_write_file_at_offset(uint32_t first_cluster, uint32_t offset,
                                const uint8_t *buf, uint32_t size);
 int fat32_mkdirp(uint32_t parent_cluster, const char *path);
 int fat32_create_dirent(uint32_t directory_cluster, const char *directory_name, uint32_t entry_attributes);
-
-/* DELETE */
 int fat32_delete_dirent(uint32_t target_cluster, uint32_t target_parent_cluster);
 
 /* HELPERS */
@@ -131,7 +125,7 @@ uint32_t __fat32_calculate_offset(uint32_t cluster);
 uint32_t __fat32_calculate_cluster_size();
 uint32_t __fat32_next_cluster(uint32_t cluster);
 int __fat32_read_cluster(uint32_t cluster, uint8_t *buf);
-uint32_t __fat32_alloc_cluster(void);
+uint32_t __fat32_alloc_cluster();
 int __fat32_write_cluster(uint32_t cluster, const uint8_t *buf);
 int __fat32_set_cluster(uint32_t cluster, uint32_t value);
 uint32_t __fat32_unalloc_cluster(uint32_t cluster);
@@ -141,7 +135,6 @@ int __fat32_search_dir(uint32_t start_cluster, const uint8_t *name83,
 int __fat32_format_83(const char *filename, uint8_t *dst);
 uint32_t __fat32_calculate_max_dir_entries();
 uint8_t *__fat32_allocate_buffer();
-void __fat32_free_buffer(uint8_t *buf);
 int __fat32_walk_dir_path(const char **path, uint8_t name83[11]);
 int __fat32_link_cluster_chain(uint32_t cluster);
 

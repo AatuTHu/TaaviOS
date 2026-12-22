@@ -72,6 +72,7 @@ enum ret_values {
     STATUS_OK    = 0,
     STATUS_ERROR = -1,
     STATUS_TAL   = 1, // try again later
+    STATUS_BTS   = 2, // buffer too small
 };
 
 #define INVALID_CLUSTER 0

@@ -7,7 +7,7 @@
 #include "task.h"
 #include <stdint.h>
 
-#define FS_MAX_DIRENTS 100
+#define FS_INITIAL_DIRENT_CAP 10
 #define FS_OPCODE_COUNT 30
 
 typedef struct fd_entry_t {
@@ -23,8 +23,9 @@ typedef struct fd_entry_t {
 
 typedef struct dir_traversal_t {
     uint32_t owner_pid;
-    dirent_chain_t dirents[FS_MAX_DIRENTS];
-    uint32_t dirents_count;
+    dirent_chain_t *dirents;
+    uint32_t dirents_length;
+    uint32_t dirents_cap;
 } dir_traversal_t;
 
 typedef struct tasks_dir_t {

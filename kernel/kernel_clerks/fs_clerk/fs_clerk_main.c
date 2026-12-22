@@ -23,6 +23,27 @@ static fd_entry_t *fd_entry_table[MAX_FD_ENTRIES];
 static dir_traversal_t *dir_map[MAX_TASKS];
 static tasks_dir_t virt_tasks_dir[MAX_TASKS];
 
+static int grow_dirent_chain_table(dir_traversal_t *entry, uint32_t needed) {
+    if (needed <= entry->dirents_cap) {
+        return STATUS_OK;
+    }
+
+    uint32_t new_cap = entry->dirents_cap == 0 ? FS_INITIAL_DIRENT_CAP : entry->dirents_cap;
+    while (new_cap < needed) {
+        new_cap *= 2;
+    }
+
+    dirent_chain_t *temp = krealloc(entry->dirents, new_cap * sizeof(*temp));
+    if (temp == NULL) {
+        ERROR("[FS_TASK][GROW_DIRENTS]: Was unable to realloc dirents for task: %d\n", entry->owner_pid);
+        return STATUS_ERROR;
+    }
+
+    entry->dirents     = temp;
+    entry->dirents_cap = new_cap;
+    return STATUS_OK;
+}
+
 /**
  * initialize_traversal_mapper - Allocates and zeros a new directory traversal entry.
  * @param slot: output pointer receiving the allocated index in dir_map.
@@ -33,7 +54,7 @@ static tasks_dir_t virt_tasks_dir[MAX_TASKS];
  *
  * Return: STATUS_OK || STATUS_ERROR
  */
-static int initialize_traversal_mapper(int *slot) {
+static int initialize_traversal_mapper(int *slot, uint32_t owner_pid) {
     *slot = -1;
     for (int i = 0; i < MAX_TASKS; i++) {
         if (dir_map[i] == NULL) {
@@ -55,7 +76,8 @@ static int initialize_traversal_mapper(int *slot) {
     }
 
     memset(entry, 0, sizeof(dir_traversal_t));
-    dir_map[*slot] = entry;
+    entry->owner_pid = owner_pid;
+    dir_map[*slot]   = entry;
     return STATUS_OK;
 }
 
@@ -67,7 +89,7 @@ static int initialize_traversal_mapper(int *slot) {
  *
  * Description:
  * Looks up an existing dir_map entry for owner_pid or initializes a new one, then
- * appends up to the capacity of entry->dirents and updates dirents_count.
+ * appends up to the capacity of entry->dirents and updates dirents_length.
  *
  * Return: STATUS_OK || STATUS_ERROR
  */
@@ -83,27 +105,30 @@ static int dir_traversal_mapper(uint32_t owner_pid, dirent_chain_t *dirent_array
         }
     }
 
-    if (slot == -1 && initialize_traversal_mapper(&slot) == STATUS_ERROR) {
+    if (slot == -1 && initialize_traversal_mapper(&slot, owner_pid) == STATUS_ERROR) {
         DEBUG_FS_TASK("[FS_TASK][DIR_MAPPER]: Initializing map wen wrong\n");
         return STATUS_ERROR;
     }
 
     dir_traversal_t *entry = dir_map[slot];
-    uint32_t max_entries   = (uint32_t)(sizeof(entry->dirents) / sizeof(entry->dirents[0]));
-    uint32_t base_count    = entry->dirents_count;
+    if (grow_dirent_chain_table(entry, entry->dirents_length + dirent_array_len) == STATUS_ERROR) {
+        DEBUG_FS_TASK("[FS_TASK][Description]: Growing dirent chain table went wrong.\n");
+        return STATUS_ERROR;
+    }
 
-    entry->owner_pid       = owner_pid;
+    uint32_t base_count   = entry->dirents_length;
+    uint32_t slots_filled = entry->dirents_cap - base_count;
+    uint32_t copy_count   = dirent_array_len < slots_filled ? dirent_array_len : slots_filled;
 
-    uint32_t slots_filled  = max_entries - base_count;
-    uint32_t copy_count    = dirent_array_len < slots_filled ? dirent_array_len : slots_filled;
+    DEBUG_FS_TASK("[FS_TASK][MAPPER]: Copying %d entries to dirents\n", copy_count);
 
     if (copy_count > 0 && dirent_array != NULL) {
         memcpy(&entry->dirents[base_count], dirent_array, copy_count * sizeof(dirent_chain_t));
     }
 
-    entry->dirents_count = base_count + copy_count;
-    DEBUG_FS_TASK("[FS_TASK][MAPPER]: owner_pid: %d, dirents_count: %d\n",
-                  owner_pid, entry->dirents_count);
+    entry->dirents_length = base_count + copy_count;
+    DEBUG_FS_TASK("[FS_TASK][MAPPER]: owner_pid: %d, dirents_length: %d\n", owner_pid, entry->dirents_length);
+    DEBUG_FS_TASK("[FS_TASK][MAPPER]: Dirents cap: %d\n", entry->dirents_cap);
 
     return STATUS_OK;
 }
@@ -121,15 +146,13 @@ static int dir_traversal_mapper(uint32_t owner_pid, dirent_chain_t *dirent_array
 static dir_traversal_t *dir_get_direction(uint32_t owner_pid) {
     for (int i = 0; i < MAX_TASKS; i++) {
         if (dir_map[i] != NULL && dir_map[i]->owner_pid == owner_pid) {
-            DEBUG_FS_TASK("[FS_TASK][GET_DIRECTION]: directions found. Directions length %d!\n", dir_map[i]->dirents_count);
+            DEBUG_FS_TASK("[FS_TASK][GET_DIRECTION]: directions found. Directions length %d!\n", dir_map[i]->dirents_length);
 
-            for (uint32_t j = 0; j < dir_map[i]->dirents_count; j++) {
-                dirent_chain_t entry = dir_map[i]->dirents[j];
-                DEBUG_FS_TASK("[FS_TASK][GET_DIRECTION]: index %d, ", j);
-                DEBUG_FS_TASK("file_cluster %d, ", entry.file_cluster);
-                DEBUG_FS_TASK("dir_cluster  %d\n", entry.dir_cluster);
-            }
-
+            /*for (uint32_t j = 0; j < dir_map[i]->dirents_cap; j++) {
+                DEBUG_FS_TASK("[FS_TASK][GET_DIRECTION]: index %d\n", j);
+                DEBUG_FS_TASK("file_cluster %d\n", dir_map[i]->dirents[j].file_cluster);
+                DEBUG_FS_TASK("dir_cluster  %d\n", dir_map[i]->dirents[j].dir_cluster);
+            }*/
             return dir_map[i];
         }
     }
@@ -262,8 +285,8 @@ static int open(request_table *req) {
 
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
-    if (map != NULL && map->dirents_count > 0) {
-        starting_cluster = map->dirents[map->dirents_count - 1].file_cluster;
+    if (map != NULL && map->dirents_length > 0) {
+        starting_cluster = map->dirents[map->dirents_length - 1].file_cluster;
     }
 
     if (req->flags == O_CREAT) {
@@ -311,8 +334,8 @@ static int create(request_table *req) {
     uint32_t base_directory    = f32_fs.root_cluster;
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
-    if (map != NULL && map->dirents_count > 0) {
-        base_directory = map->dirents[map->dirents_count - 1].file_cluster;
+    if (map != NULL && map->dirents_length > 0) {
+        base_directory = map->dirents[map->dirents_length - 1].file_cluster;
         DEBUG_FS_TASK("[FS_TASK][CREATE]: Using base_directory_cluster: %d\n", base_directory);
     }
 
@@ -407,7 +430,7 @@ static int close(request_table *req) {
  * @param req: pointer to a request_table entry receiving the new directory name.
  *
  * Description:
- * Steps back toward root for ".." / "../" requests by decrementing dirents_count,
+ * Steps back toward root for ".." / "../" requests by decrementing dirents_length,
  * resetting to root when empty, and copying the parent directory name into req->buf.
  *
  * Return: STATUS_OK
@@ -415,17 +438,17 @@ static int close(request_table *req) {
 static int handle_backwards_movement(dir_traversal_t *map, request_table *req) {
     const char *root_name = " ";
     uint32_t copy_len     = req->buffer_size < 1 ? req->buffer_size : 1;
-    if (map == NULL || map->dirents_count == 0) {
+    if (map == NULL || map->dirents_length == 0) {
         memcpy(req->buf, root_name, copy_len);
         req->buf[copy_len] = '\0';
         req->buffer_size   = copy_len;
         return STATUS_OK;
     }
 
-    map->dirents_count--;
+    map->dirents_length--;
 
-    if (map->dirents_count == 0) {
-        memset(map->dirents, 0, sizeof(map->dirents));
+    if (map->dirents_length == 0) {
+        memset(map->dirents, 0, map->dirents_cap * sizeof(*map->dirents));
         memcpy(req->buf, root_name, copy_len);
         req->buf[copy_len] = '\0';
         req->buffer_size   = copy_len;
@@ -433,7 +456,7 @@ static int handle_backwards_movement(dir_traversal_t *map, request_table *req) {
         return STATUS_OK;
     }
 
-    uint32_t prev_dir     = map->dirents_count - 1;
+    uint32_t prev_dir     = map->dirents_length - 1;
     uint32_t dir_name_len = strlen((char *)map->dirents[prev_dir].name);
     copy_len              = req->buffer_size < dir_name_len ? req->buffer_size : dir_name_len;
     memcpy(req->buf, map->dirents[prev_dir].name, copy_len);
@@ -461,33 +484,50 @@ static int find(request_table *req) {
     const char *path          = req->buf;
 
     dir_traversal_t *map      = dir_get_direction(req->caller_pid);
+
     if (strcmp(path, "../") == 0 || strcmp(path, "..") == 0) {
         return handle_backwards_movement(map, req);
     }
 
-    if (map != NULL && map->dirents_count > 0) {
-        starting_cluster = map->dirents[map->dirents_count - 1].file_cluster;
+    if (map != NULL && map->dirents_length > 0) {
+        starting_cluster = map->dirents[map->dirents_length - 1].file_cluster;
         DEBUG_FS_TASK("[FS_TASK][FIND]: directions found. starting cluster %d\n", starting_cluster);
     }
 
-    dirent_chain_t dirents[FS_MAX_DIRENTS];
-    uint32_t dirents_len = 0;
+    uint32_t dirents_len = 0, dirents_cap = FS_INITIAL_DIRENT_CAP * sizeof(dirent_chain_t);
+    dirent_chain_t *dirents = kmalloc(dirents_cap);
 
-    if (fat32_find_dirent(starting_cluster, path, dirents, &dirents_len, FS_MAX_DIRENTS) == STATUS_ERROR) {
-        ERROR("[FS_TASK][FIND]: Could not find dirent\n");
+    if (dirents == NULL) {
+        ERROR("[FS_TASK][FIND]: Was unable to reserve dirents array from heap.\n");
         return STATUS_ERROR;
     }
 
-    if (dirents_len == 0) {
-        ERROR("[FS_TASK][FIND]: Empty dirents chain\n");
-        return STATUS_ERROR;
-    }
+    while (1) {
+        int status = fat32_find_dirent(starting_cluster, path, dirents, &dirents_len, dirents_cap);
 
-    DEBUG_FS_TASK("[FS_TASK][FIND]: Dirents length: %d\n", dirents_len);
-    for (uint32_t i = 0; i < dirents_len; i++) {
-        DEBUG_FS_TASK("[FS_TASK][FIND]: dirent name: %s\n", dirents[i].name);
-        DEBUG_FS_TASK("[FS_TASK][FIND]: file_cluster: %d\n", dirents[i].file_cluster);
-        DEBUG_FS_TASK("[FS_TASK][FIND]: dir_cluster: %d\n", dirents[i].dir_cluster);
+        if (status == STATUS_ERROR) {
+            ERROR("[FS_TASK][FIND]: Could not find dirent\n");
+            kfree(dirents);
+            return STATUS_ERROR;
+        } else if (status == STATUS_OK) {
+            if (dirents_len == 0) {
+                ERROR("[FS_TASK][FIND]: Empty dirents chain\n");
+                kfree(dirents);
+                return STATUS_ERROR;
+            }
+            break;
+        }
+
+        DEBUG_FS_TASK("[FS_TASK][FIND]: Increasing dirents size\n");
+        dirents_cap          = dirents_cap * 2;
+        dirent_chain_t *temp = krealloc(dirents, dirents_cap * sizeof(*temp));
+        if (temp == NULL) {
+            ERROR("[FS_TASK][FIND]: Was unable to realloc dirents\n");
+            kfree(dirents);
+            return STATUS_ERROR;
+        }
+
+        dirents = temp;
     }
 
     // Target is always the last one in the array. Trust me bro.
@@ -500,8 +540,11 @@ static int find(request_table *req) {
 
     if (dir_traversal_mapper(req->caller_pid, dirents, dirents_len) == STATUS_ERROR) {
         DEBUG_FS_TASK("[FS_TASK][FIND]: Making a traversal, map failed\n");
+        kfree(dirents);
         return STATUS_ERROR;
     }
+
+    kfree(dirents);
 
     return STATUS_OK;
 }
@@ -588,8 +631,8 @@ static int list(request_table *req) {
     uint32_t read_size         = 0;
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
-    if (map != NULL && map->dirents_count > 0) {
-        base_cluster = map->dirents[map->dirents_count - 1].file_cluster;
+    if (map != NULL && map->dirents_length > 0) {
+        base_cluster = map->dirents[map->dirents_length - 1].file_cluster;
         DEBUG_FS_TASK("[FS_TASK][LIST]: directions found. starting cluster %d\n", base_cluster);
     }
 
@@ -638,6 +681,7 @@ static int free(request_table *req) {
     for (int i = 0; i < MAX_TASKS; i++) {
         if (dir_map[i] != NULL && dir_map[i]->owner_pid == req->target_pid) {
             DEBUG_FS_TASK("[FS_TASK][FREE]: directory map entry found, freeing\n");
+            kfree(dir_map[i]->dirents);
             kfree(dir_map[i]);
             dir_map[i] = NULL;
             break;
@@ -667,30 +711,33 @@ static int delete(request_table *req) {
 
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
-    if (map != NULL && map->dirents_count > 0) {
-        starting_cluster = map->dirents[map->dirents_count - 1].file_cluster;
+    if (map != NULL && map->dirents_length > 0) {
+        starting_cluster = map->dirents[map->dirents_length - 1].file_cluster;
         DEBUG_FS_TASK("[FS_TASK][DELETE]: directions found. starting cluster %d\n", starting_cluster);
     }
 
     if (path == NULL || path[0] == '\0') {
-        if (map == NULL || map->dirents_count == 0) {
+        if (map == NULL || map->dirents_length == 0) {
             ERROR("[FS_TASK][DELETE]: No target entry to delete\n");
             return STATUS_ERROR;
         }
-        out_file_cluster = map->dirents[map->dirents_count - 1].file_cluster;
-        out_dir_cluster  = map->dirents[map->dirents_count - 1].dir_cluster;
+        out_file_cluster = map->dirents[map->dirents_length - 1].file_cluster;
+        out_dir_cluster  = map->dirents[map->dirents_length - 1].dir_cluster;
 
         if (fat32_delete_dirent(out_file_cluster, out_dir_cluster) == STATUS_ERROR) {
             ERROR("[FS_TASK][DELETE]: Failed to delete entry.\n");
             return STATUS_ERROR;
         }
+
+        DEBUG_FS_TASK("[FS_TASK][DELETE]: Target deleted\n");
+        return STATUS_OK;
     }
 
-    dirent_chain_t dirents[FS_MAX_DIRENTS];
+    dirent_chain_t dirents[FS_INITIAL_DIRENT_CAP];
     uint32_t dirents_len = 0;
 
     if (fat32_find_dirent(starting_cluster, path,
-                          dirents, &dirents_len, FS_MAX_DIRENTS) == STATUS_ERROR ||
+                          dirents, &dirents_len, FS_INITIAL_DIRENT_CAP) == STATUS_ERROR ||
         dirents_len == 0) {
         ERROR("[FS_TASK][DELETE]: Could not find dirent\n");
         return STATUS_ERROR;

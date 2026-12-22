@@ -10,6 +10,7 @@ typedef struct block_header {
 } block_header_t;
 
 int kmalloc_init(void *heap_start, uintptr_t heap_size);
+void *krealloc(void *ptr, uintptr_t size);
 void *kmalloc(uintptr_t size);
 int kfree(void *ptr);
 

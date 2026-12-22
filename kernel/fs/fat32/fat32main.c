@@ -69,7 +69,7 @@ int fat32_find_dirent(uint32_t starting_dir_cluster, const char *path, dirent_ch
 
         if (count >= array_size) {
             ERROR("[FAT32][FIND_CLUSTER]: Given array was too small\n");
-            return STATUS_ERROR;
+            return STATUS_BTS;
         }
 
         size_t name_cap = sizeof(dirents_array[count].name);
