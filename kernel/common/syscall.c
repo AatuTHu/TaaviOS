@@ -210,13 +210,13 @@ static intptr_t sys_exec(struct registers *r) {
 
     collect_params(r, NULL, &filename, NULL);
 
-    uint32_t file_cluster = 0, dir_cluster = 0, file_size = 0;
-    uint32_t start_dir_cluster = f32_fs.root_cluster;
-    uint8_t file_attr          = 0;
+    uint32_t base_cluster = 0, parent_cluster = 0, file_size = 0;
+    uint32_t start_parent_cluster = f32_fs.root_cluster;
+    uint8_t file_attr             = 0;
     char task_name[TASK_NAME_LENGTH];
 
-    if (fat32_find_cluster(start_dir_cluster, (char *)filename, &file_cluster,
-                           &dir_cluster, &file_size, task_name, &file_attr) == STATUS_ERROR) {
+    if (fat32_find_cluster(start_parent_cluster, (char *)filename, &base_cluster,
+                           &parent_cluster, &file_size, task_name, &file_attr) == STATUS_ERROR) {
         return STATUS_ERROR;
     }
 
@@ -225,7 +225,7 @@ static intptr_t sys_exec(struct registers *r) {
         return STATUS_ERROR;
     }
 
-    if (fat32_read_file(file_cluster, file_size, binary_buffer) == STATUS_ERROR) {
+    if (fat32_read_file(base_cluster, file_size, binary_buffer) == STATUS_ERROR) {
         kfree(binary_buffer);
         return STATUS_ERROR;
     }

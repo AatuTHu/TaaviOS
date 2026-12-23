@@ -9,65 +9,6 @@
 #include <stdint.h>
 #include <string.h>
 
-#define MAX_SEGMENT_LEN 64
-#define forward 0
-#define backward -1
-#define MAX_PATH_LEN 128
-
-static int format_dirents(char *dirents, int dirents_size) {
-    if (dirents_size <= 0 || dirents == NULL) {
-        LOG("Dirents not found\n");
-        return STATUS_OK;
-    }
-
-    for (int i = 0; i < dirents_size; i++) {
-
-        if (dirents[i] == '\0') {
-            break;
-        }
-
-        if (dirents[i] == ' ') {
-            dirents[i] = '.';
-            i++;
-            int amount_of_spaces = 0;
-            bool has_extension   = false;
-            int j                = i;
-            for (j = i; j < dirents_size; j++) {
-                if (dirents[j] == '\0' || dirents[j] == '\n') {
-                    break;
-                }
-
-                if (dirents[j] == ' ') {
-                    amount_of_spaces++;
-                }
-
-                if (dirents[j] != ' ') {
-                    has_extension = true;
-                    break;
-                }
-            }
-
-            if (has_extension == false) {
-                dirents[i - 1] = ' ';
-                continue;
-            }
-
-            if (amount_of_spaces == 0) {
-                continue;
-            }
-
-            for (j = i; j < dirents_size; j++) {
-                if (dirents[j] == '\0') {
-                    break;
-                }
-                dirents[j] = dirents[j + amount_of_spaces];
-            }
-        }
-    }
-
-    return strlen(dirents);
-}
-
 static fs_params_pack *fill_fs_pack(int fd, uint8_t opcode, const char *buf, uint32_t buffer_size, uint32_t flags, bool wfr) {
     fs_params_pack *params = (fs_params_pack *)malloc(sizeof(fs_params_pack));
 
@@ -101,82 +42,28 @@ int change_directory(const char *path, char *directory_name) {
     return STATUS_OK;
 }
 
-int list_dirents(dirent_info_t *out_dirents, uint32_t max_dirents) {
+int list_dirents(dirents_t *out_dirents, uint32_t max_dirents) {
 
-    char *buf[512]         = {0};
-    fs_params_pack *params = fill_fs_pack(0, LIST, (const char *)buf, 512, O_RDONLY, true);
+    fs_params_pack *params = fill_fs_pack(0, LIST, (const char *)out_dirents,
+                                          max_dirents * sizeof(dirents_t), O_RDONLY, true);
 
     if (params == NULL) {
+        LOG("Could not allocate params for list opcode\n");
         return STATUS_ERROR;
     }
 
     int buffer_size = sys_fs(params);
-    uint32_t slot   = 0;
 
     if (buffer_size <= 0) {
         LOG("Failed to read directory entries\n");
         free(params);
         return STATUS_ERROR;
     }
+    uint32_t array_entries = buffer_size / sizeof(dirents_t);
+    uint32_t copy_count    = array_entries > max_dirents ? max_dirents : array_entries;
 
-    params->buf[buffer_size] = '\0';
-    int line_start           = 0;
-
-    for (int i = 0; i <= buffer_size && slot < max_dirents; i++) {
-        if (params->buf[i] == '\n' || params->buf[i] == '\0') {
-            if (i > line_start) {
-                params->buf[i] = '\0';
-
-                memset(&out_dirents[slot], 0, sizeof(dirent_info_t));
-
-                char *segment_start = &params->buf[line_start];
-
-                for (int j = line_start; j <= i; j++) {
-                    if (params->buf[j] == '/' || params->buf[j] == '\0') {
-                        params->buf[j] = '\0';
-
-                        while (*segment_start == ' ' || *segment_start == '\t') {
-                            segment_start++;
-                        }
-
-                        if (*segment_start != '\0') {
-
-                            if (str_starts_with(segment_start, "ID:") == 1) {
-                                out_dirents[slot].type = (segment_start[3] == 'D') ? DIRECTORY : FILE;
-                            }
-
-                            if (str_starts_with(segment_start, "N:") == 1) {
-                                char *name_src = segment_start + 2;
-
-                                format_dirents(name_src, strlen(name_src));
-
-                                int idx = 0;
-                                while (idx != strlen(name_src)) {
-                                    if (name_src[idx] != ' ') {
-                                        out_dirents[slot].name[idx] = name_src[idx];
-                                    }
-                                    idx++;
-                                }
-                                out_dirents[slot].name[idx] = '\0';
-                            }
-
-                            if (str_starts_with(segment_start, "S:") == 1) {
-                                char *size_src         = segment_start + 2;
-                                out_dirents[slot].size = atoi(size_src);
-                            }
-                        }
-
-                        segment_start = &params->buf[j + 1];
-                    }
-                }
-
-                slot++;
-            }
-            line_start = i + 1;
-        }
-    }
     free(params);
-    return slot;
+    return copy_count;
 }
 
 void print(const char *msg) {

@@ -13,17 +13,14 @@
 typedef struct fd_entry_t {
     uint32_t owner_pid;
     uint32_t fd;
-    uint32_t file_cluster;
-    uint32_t dir_cluster;
-    uint32_t size;
     uint32_t curr_offset;
     uint32_t flags;
-    uint8_t attr;
+    raw_dirents_t cwd;
 } fd_entry_t;
 
 typedef struct dir_traversal_t {
     uint32_t owner_pid;
-    dirent_chain_t *dirents;
+    raw_dirents_t *dirents;
     uint32_t dirents_length;
     uint32_t dirents_cap;
 } dir_traversal_t;

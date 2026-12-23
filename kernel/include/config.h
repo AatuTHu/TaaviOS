@@ -79,7 +79,6 @@ enum ret_values {
 #define INVALID_LBA 0
 
 #define INVALID_PHYSICAL_PAGE 0xFFFFFFFF
-#define INVALID_BUFFER 0
 
 #define MAX_FD_ENTRIES 256
 #define MAX_FS_REQ_ENTRIES 50

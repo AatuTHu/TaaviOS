@@ -1,4 +1,5 @@
 #include "fat32.h"
+#include "kmalloc.h"
 
 /**
  * fat32_write_file_at_offset - Writes data to given offset.
@@ -44,8 +45,8 @@ int fat32_write_file_at_offset(uint32_t first_cluster, uint32_t offset,
         target_cluster = temp_cluster;
     }
 
-    uint8_t *tmp_buf = __fat32_allocate_buffer();
-    if (tmp_buf == INVALID_BUFFER)
+    uint8_t *tmp_buf = kmalloc(cluster_size);
+    if (tmp_buf == NULL)
         return STATUS_ERROR;
 
     uint32_t bytes_written = 0;
@@ -136,9 +137,9 @@ uint32_t fat32_write_file(const uint8_t *buf, uint32_t size) {
 
     // Allocate a temporary safety bounce buffer so our driver always writes
     // exact cluster blocks
-    uint8_t *temp_buffer   = __fat32_allocate_buffer();
-    if (temp_buffer == INVALID_BUFFER)
-        return INVALID_CLUSTER;
+    uint8_t *temp_buffer   = (uint8_t *)kmalloc(cluster_size);
+    if (buf == NULL)
+        return STATUS_ERROR;
 
     /*
      * Construct the file chain and commit the data payload blocks.

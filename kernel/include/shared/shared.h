@@ -40,6 +40,16 @@ typedef struct {
     bool wfr;
 } fs_params_pack;
 
+typedef struct {
+    uint8_t name[13];
+    uint8_t attributes;
+    uint32_t base_cluster;
+    uint32_t parent_cluster;
+    uint16_t time;
+    uint16_t date;
+    uint32_t size;
+} dirents_t;
+
 typedef enum {
     WRITE,
     READ,

@@ -95,22 +95,22 @@ typedef struct __attribute__((packed)) {
 } fat32_dirent_t;
 
 typedef struct {
-    uint8_t name[11];
+    uint8_t name[13];
     uint8_t attributes;
-    uint32_t file_cluster;
-    uint32_t dir_cluster;
+    uint32_t base_cluster;
+    uint32_t parent_cluster;
     uint16_t time;
     uint16_t date;
     uint32_t size;
-} dirent_chain_t;
+} raw_dirents_t;
 
 int fat32_init(ata_drive_t *drive, uint32_t partition_lba);
-void fat32_list_dir(uint32_t cluster, uint8_t *out_buf, uint32_t *out_size);
-int fat32_find_cluster(uint32_t starting_dir_cluster, const char *path, uint32_t *out_file_cluster, uint32_t *out_dir_cluster, uint32_t *out_size,
+int fat32_list_dir(uint32_t parent_cluster, raw_dirents_t *dirents, uint32_t *dirents_len, uint32_t dirents_cap);
+int fat32_find_cluster(uint32_t start_cluster, const char *path, uint32_t *out_base_cluster, uint32_t *out_parent_cluster, uint32_t *out_size,
                        char *out_dirent_name, uint8_t *out_attr);
 int fat32_read_file(uint32_t start_cluster, uint32_t size, uint8_t *buf);
-int fat32_update_dirent_size(uint32_t starting_cluster, uint32_t file_cluster, uint32_t new_size);
-int fat32_find_dirent(uint32_t starting_dir_cluster, const char *path, dirent_chain_t *dirents_array, uint32_t *dirent_length, uint32_t array_size);
+int fat32_update_dirent_size(uint32_t starting_cluster, uint32_t base_cluster, uint32_t new_size);
+int fat32_find_dirent(uint32_t start_cluster, const char *path, raw_dirents_t *dirents_array, uint32_t *dirents_length, uint32_t dirents_cap);
 uint32_t fat32_write_file(const uint8_t *buf, uint32_t size);
 int fat32_write_file_at_offset(uint32_t first_cluster, uint32_t offset,
                                const uint8_t *buf, uint32_t size);

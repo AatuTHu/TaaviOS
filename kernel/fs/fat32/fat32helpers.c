@@ -50,23 +50,6 @@ inline uint32_t __fat32_calculate_max_dir_entries() {
     return (f32_fs.sectors_per_cluster * FAT32_SECTOR_SIZE) / FAT32_DIRENT_SIZE;
 }
 
-/*
- *  An abstraction for kmalloc really. So many of the helpers and main functions
- * used these lines so I decided to make a dedicated helper func. Could be more
- * dynamic with a few addition but will do for now
- */
-uint8_t *__fat32_allocate_buffer() {
-    uint32_t cluster_size = f32_fs.sectors_per_cluster * FAT32_SECTOR_SIZE;
-    uint8_t *buf          = (uint8_t *)kmalloc(cluster_size);
-
-    if (buf == NULL) {
-        ERROR("[FAT32][ALLOC BUFFER]: Unable to allocate buffer\n");
-        return INVALID_BUFFER;
-    }
-
-    return buf;
-}
-
 /**
  * __fat32_walk_dir_path() - Used to walk directory path.
  *
@@ -125,9 +108,12 @@ int __fat32_walk_dir_path(const char **path, uint8_t name83[11]) {
  * Return: INVALID_CLUSTER || next CLUSTER NUMBER.
  */
 uint32_t __fat32_next_cluster(uint32_t cluster) {
-    uint8_t *buf = __fat32_allocate_buffer();
-    if (buf == INVALID_BUFFER)
-        return INVALID_CLUSTER;
+
+    uint32_t cluster_size = f32_fs.sectors_per_cluster * FAT32_SECTOR_SIZE;
+    uint8_t *buf          = (uint8_t *)kmalloc(cluster_size);
+
+    if (buf == NULL)
+        return STATUS_ERROR;
 
     /*
      * Start by calculating logical block address of the given FAT sector
@@ -215,9 +201,11 @@ int __fat32_read_cluster(uint32_t cluster, uint8_t *buf) {
  */
 uint32_t __fat32_alloc_cluster(void) {
 
-    uint8_t *buf = __fat32_allocate_buffer();
-    if (buf == INVALID_BUFFER)
-        return INVALID_CLUSTER;
+    uint32_t cluster_size = f32_fs.sectors_per_cluster * FAT32_SECTOR_SIZE;
+    uint8_t *buf          = (uint8_t *)kmalloc(cluster_size);
+
+    if (buf == NULL)
+        return STATUS_ERROR;
 
     // An optimization attempt. By saving the last allocated cluster we can
     // start the allocation from there by calculationg its sector index
@@ -361,8 +349,10 @@ int __fat32_write_cluster(uint32_t cluster, const uint8_t *buf) {
  */
 int __fat32_set_cluster(uint32_t cluster, uint32_t value) {
 
-    uint8_t *buf = __fat32_allocate_buffer();
-    if (buf == INVALID_BUFFER)
+    uint32_t cluster_size = f32_fs.sectors_per_cluster * FAT32_SECTOR_SIZE;
+    uint8_t *buf          = (uint8_t *)kmalloc(cluster_size);
+
+    if (buf == NULL)
         return STATUS_ERROR;
 
     /*
@@ -524,8 +514,10 @@ int __fat32_format_83(const char *filename, uint8_t *dst) {
 int __fat32_search_dir(uint32_t start_cluster, const uint8_t *name83,
                        uint32_t *out_cluster, uint32_t *out_size,
                        uint8_t *out_attr) {
-    uint8_t *buf = __fat32_allocate_buffer();
-    if (buf == INVALID_BUFFER)
+    uint32_t cluster_size = f32_fs.sectors_per_cluster * FAT32_SECTOR_SIZE;
+    uint8_t *buf          = (uint8_t *)kmalloc(cluster_size);
+
+    if (buf == NULL)
         return STATUS_ERROR;
 
     uint32_t current_cluster = start_cluster;

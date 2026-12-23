@@ -6,29 +6,52 @@
 
 fat32_fs_t f32_fs;
 
+static int parse_and_format_segment(const char *path, char *segment, uint8_t *name83, uint8_t *path_advanced) {
+    uint8_t index = 0;
+
+    while (index < 12) {
+        if (path[index] == '\0' || path[index] == '/') {
+            break;
+        }
+        segment[index] = path[index];
+        index++;
+    }
+    segment[index] = '\0';
+
+    *path_advanced = index;
+
+    if (__fat32_format_83(segment, name83) == STATUS_ERROR) {
+        ERROR("[FAT32][FIND_CLUSTER]: was Unable to format the filename\n");
+        return STATUS_ERROR;
+    }
+
+    return STATUS_OK;
+}
+
 /**
- * __fat32_find_cluster() - Finds the specific file.
- *
+ * __fat32_find_dirent() - Finds the specific dirent at the end of the path.
+ * @start_cluster: from where to start looking
  * @path:        holds the route of the file
- * @out_file_cluster: after the function this should hold the root cluster of the file
- * @out_dir_cluster: on success this hold the files directory cluster
- * @out_size:    after the function this should hold the size of the file
+ * @dirents_array: array where to store found dirents
+ * @dirents_length: out param; amount of dirents added
+ * @dirents_cap: max entries that can be added to dirents
  *
  * Description:
  * Searches for a file using the given path. Deconstructs the path into segments
  * and gontinues to next directory by using those segments if the file was not
- * found sooner.
+ * found sooner. Every time a segment is found the function stores the found segment info to dirents_array.
  *
+ * context: To store every found dirent helps with cwd
  * Return: STATUS_ERROR || STATUS_OK.
  */
-int fat32_find_dirent(uint32_t starting_dir_cluster, const char *path, dirent_chain_t *dirents_array, uint32_t *dirent_length, uint32_t array_size) {
+int fat32_find_dirent(uint32_t start_cluster, const char *path, raw_dirents_t *dirents_array, uint32_t *dirents_length, uint32_t dirents_cap) {
 
-    if (path == NULL || dirents_array == NULL || dirent_length == NULL || array_size == 0) {
+    if (path == NULL || dirents_array == NULL || dirents_length == NULL || dirents_cap == 0) {
         ERROR("[FAT32][FIND_CLUSTER]: Given path was invalid\n");
         return STATUS_ERROR;
     }
 
-    uint32_t current_directory_cluster = starting_dir_cluster;
+    uint32_t current_cluster = start_cluster;
     uint32_t found_cluster = 0, found_size = 0, count = 0;
     uint8_t found_attr = 0;
     uint8_t name83[11];
@@ -38,37 +61,24 @@ int fat32_find_dirent(uint32_t starting_dir_cluster, const char *path, dirent_ch
 
     while (*path) {
         char segment[13];
-        uint8_t index = 0;
+        uint8_t advanced = 0;
 
-        while (index < 12) {
-            if (path[index] == '\0' || path[index] == '/') {
-                break;
-            }
-            segment[index] = path[index];
-            index++;
-        }
-        segment[index] = '\0';
-        path += index;
-
-        if (__fat32_format_83(segment, name83) == STATUS_ERROR) {
-            ERROR("[FAT32][FIND_CLUSTER]: was Unable to format the filename\n");
+        if (parse_and_format_segment(path, segment, name83, &advanced) == STATUS_ERROR) {
+            ERROR("[FAT32][FIND_DIRENT]: Failed to parse and format segment\n");
             return STATUS_ERROR;
         }
 
-        if (__fat32_search_dir(current_directory_cluster, name83,
+        path += advanced;
+
+        if (__fat32_search_dir(current_cluster, name83,
                                &found_cluster, &found_size,
                                &found_attr) == STATUS_ERROR) {
-            ERROR("[FAT32][FIND_CLUSTER]: Unable to find the directory\n");
+            ERROR("[FAT32][FIND_DIRENT]: Unable to find the directory\n");
             return STATUS_ERROR;
         }
 
-        /*if (!(found_attr & FAT32_ATTR_DIRECTORY)) {
-            ERROR("[FAT32][FIND_CLUSTER]: Found invalid attributes\n");
-            return STATUS_ERROR;
-        }*/
-
-        if (count >= array_size) {
-            ERROR("[FAT32][FIND_CLUSTER]: Given array was too small\n");
+        if (count >= dirents_cap) {
+            ERROR("[FAT32][FIND_DIRENT]: Given array was too small\n");
             return STATUS_BTS;
         }
 
@@ -79,21 +89,21 @@ int fat32_find_dirent(uint32_t starting_dir_cluster, const char *path, dirent_ch
         }
         memset(dirents_array[count].name, 0, name_cap);
         memcpy(dirents_array[count].name, segment, seg_len);
-        dirents_array[count].name[seg_len] = '\0';
+        dirents_array[count].name[seg_len]  = '\0';
 
-        dirents_array[count].size          = found_size;
-        dirents_array[count].attributes    = found_attr;
-        dirents_array[count].file_cluster  = found_cluster;
-        dirents_array[count].dir_cluster   = (current_directory_cluster == 0) ? f32_fs.root_cluster : current_directory_cluster;
+        dirents_array[count].size           = found_size;
+        dirents_array[count].attributes     = found_attr;
+        dirents_array[count].base_cluster   = found_cluster;
+        dirents_array[count].parent_cluster = (current_cluster == 0) ? f32_fs.root_cluster : current_cluster;
         count++;
 
         if (*path == '\0') {
-            *dirent_length = count;
+            *dirents_length = count;
             return STATUS_OK;
         }
         if (path[0] == '/')
             path++;
-        current_directory_cluster = found_cluster;
+        current_cluster = found_cluster;
     }
 
     return STATUS_ERROR;
@@ -103,9 +113,11 @@ int fat32_find_dirent(uint32_t starting_dir_cluster, const char *path, dirent_ch
  * __fat32_find_cluster() - Finds the specific file.
  *
  * @path:        holds the route of the file
- * @out_file_cluster: after the function this should hold the root cluster of the file
- * @out_dir_cluster: on success this hold the files directory cluster
- * @out_size:    after the function this should hold the size of the file
+ * @out_base_cluster: after the function this should hold the root cluster of the file
+ * @out_parent_cluster: on success this hold the files directory cluster
+ * @out_dirent_name: function stores the last segment from the path here
+ * @out_size:
+ * @out_attr:
  *
  * Description:
  * Searches for a file using the given path. Deconstructs the path into segments
@@ -114,7 +126,7 @@ int fat32_find_dirent(uint32_t starting_dir_cluster, const char *path, dirent_ch
  *
  * Return: STATUS_ERROR || STATUS_OK.
  */
-int fat32_find_cluster(uint32_t starting_dir_cluster, const char *path, uint32_t *out_file_cluster, uint32_t *out_dir_cluster, uint32_t *out_size,
+int fat32_find_cluster(uint32_t start_cluster, const char *path, uint32_t *out_base_cluster, uint32_t *out_parent_cluster, uint32_t *out_size,
                        char *out_dirent_name, uint8_t *out_attr) {
 
     if (path == NULL) {
@@ -122,10 +134,9 @@ int fat32_find_cluster(uint32_t starting_dir_cluster, const char *path, uint32_t
         return STATUS_ERROR;
     }
 
-    uint32_t current_directory_cluster = starting_dir_cluster;
+    uint32_t current_directory_cluster = start_cluster;
     uint32_t found_cluster, found_size;
-    uint8_t found_attr;
-    uint8_t name83[11];
+    uint8_t found_attr, name83[11];
 
     // if the first index of copied path is a forward slash we skip it by
     // advancing the pointer This is because the inner loop would brake at the
@@ -134,31 +145,15 @@ int fat32_find_cluster(uint32_t starting_dir_cluster, const char *path, uint32_t
         path++;
 
     while (*path) {
-        char segment[13]; // one segment is name (8) dot (1) and ext (3) + '\0'
-                          // (1).
-        uint8_t index = 0;
+        char segment[13];
+        uint8_t advanced = 0;
 
-        // since there shouldnt be ha '/' at this point we only go from 0 to 11
-        // forward breaking the loop if we find end of file or a slash sooner
-        while (index < 12) {
-            if (path[index] == '\0' || path[index] == '/') {
-                break;
-            }
-            segment[index] = path[index];
-            index++;
-        }
-        // quaranteen that segment ends with null terminator
-        segment[index] = '\0';
-        // advacne the size of index the inner copy for the next iteration of
-        // the main loop
-        path += index;
-
-        // with the new segment we format it to 83 standard. The formatted
-        // segment is copied to name83 array in the __fat32_format_83 function
-        if (__fat32_format_83(segment, name83) == STATUS_ERROR) {
-            ERROR("[FAT32][FIND_CLUSTER]: was Unable to format the filename\n");
+        if (parse_and_format_segment(path, segment, name83, &advanced) == STATUS_ERROR) {
+            ERROR("[FAT32][FIND_DIRENT]: Failed to parse and format segment\n");
             return STATUS_ERROR;
         }
+
+        path += advanced;
 
         // Search the current directory cluster for the formatted 8.3 name
         if (__fat32_search_dir(current_directory_cluster, name83,
@@ -174,11 +169,12 @@ int fat32_find_cluster(uint32_t starting_dir_cluster, const char *path, uint32_t
         // attributes to see that it is a directory and not a file
         if (*path == '\0') {
             memcpy(out_dirent_name, segment, strlen(segment));
-            *out_file_cluster = found_cluster;
-            *out_size         = found_size;
-            *out_attr         = found_attr;
-            *out_dir_cluster  = (current_directory_cluster == 0) ? f32_fs.root_cluster : current_directory_cluster;
-            DEBUG_FAT32("[FAT32][FIND_CLUSTER]: Directory cluster found: %d\n", *out_file_cluster);
+            out_dirent_name[strlen(segment)] = '\0';
+            *out_base_cluster                = found_cluster;
+            *out_size                        = found_size;
+            *out_attr                        = found_attr;
+            *out_parent_cluster              = (current_directory_cluster == 0) ? f32_fs.root_cluster : current_directory_cluster;
+            DEBUG_FAT32("[FAT32][FIND_CLUSTER]: Directory cluster found: %d\n", *out_base_cluster);
             DEBUG_FAT32("[FAT32][FIND_CLUSTER]: Size: %d\n", *out_size);
             DEBUG_FAT32("[FAT32][FIND_CLUSTER]: last segment: %s\n", out_dirent_name);
             return STATUS_OK;

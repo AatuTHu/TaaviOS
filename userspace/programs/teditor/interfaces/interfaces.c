@@ -15,7 +15,7 @@
 #define MAX_DIRENTS 40
 static int main_req_id = -1;
 static gfx_region_t *options[MAX_DIRENTS];
-static dirent_info_t dirents[MAX_DIRENTS];
+static dirents_t dirents[MAX_DIRENTS];
 static int option_count = 0;
 
 static void free_buttons() {
@@ -52,7 +52,7 @@ static void display_open_project() {
 
     for (int i = 0; i < dirents_added; i++) {
         int region_id = create_button(15 * FONT_WIDTH, 2 * FONT_HEIGHT,
-                                      175, advance_y, dirents[i].name, NULL);
+                                      175, advance_y, (char *)dirents[i].name, NULL);
 
         if (region_id == STATUS_ERROR) {
             terminate_program();
@@ -90,14 +90,14 @@ static void display_open_project() {
             quit = true;
             break;
         case '\n':
-            if (dirents[selected].type == DIRECTORY) {
-                change_directory(dirents[selected].name, NULL);
+            if (dirents[selected].attributes == DIRECTORY) {
+                change_directory((char *)dirents[selected].name, NULL);
                 free_buttons();
                 display_open_project(); // <-- RECURSION;
                 return;
             }
 
-            int fd = open(dirents[selected].name, O_RDWR);
+            int fd = open((char *)dirents[selected].name, O_RDWR);
 
             if (fd == STATUS_ERROR) {
                 LOG("Invalid file\n");

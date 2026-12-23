@@ -23,7 +23,7 @@ static fd_entry_t *fd_entry_table[MAX_FD_ENTRIES];
 static dir_traversal_t *dir_map[MAX_TASKS];
 static tasks_dir_t virt_tasks_dir[MAX_TASKS];
 
-static int grow_dirent_chain_table(dir_traversal_t *entry, uint32_t needed) {
+static int grow_raw_dirents_table(dir_traversal_t *entry, uint32_t needed) {
     if (needed <= entry->dirents_cap) {
         return STATUS_OK;
     }
@@ -33,7 +33,7 @@ static int grow_dirent_chain_table(dir_traversal_t *entry, uint32_t needed) {
         new_cap *= 2;
     }
 
-    dirent_chain_t *temp = krealloc(entry->dirents, new_cap * sizeof(*temp));
+    raw_dirents_t *temp = krealloc(entry->dirents, new_cap * sizeof(*temp));
     if (temp == NULL) {
         ERROR("[FS_TASK][GROW_DIRENTS]: Was unable to realloc dirents for task: %d\n", entry->owner_pid);
         return STATUS_ERROR;
@@ -93,7 +93,7 @@ static int initialize_traversal_mapper(int *slot, uint32_t owner_pid) {
  *
  * Return: STATUS_OK || STATUS_ERROR
  */
-static int dir_traversal_mapper(uint32_t owner_pid, dirent_chain_t *dirent_array,
+static int dir_traversal_mapper(uint32_t owner_pid, raw_dirents_t *dirent_array,
                                 uint32_t dirent_array_len) {
     int slot = -1;
 
@@ -111,7 +111,7 @@ static int dir_traversal_mapper(uint32_t owner_pid, dirent_chain_t *dirent_array
     }
 
     dir_traversal_t *entry = dir_map[slot];
-    if (grow_dirent_chain_table(entry, entry->dirents_length + dirent_array_len) == STATUS_ERROR) {
+    if (grow_raw_dirents_table(entry, entry->dirents_length + dirent_array_len) == STATUS_ERROR) {
         DEBUG_FS_TASK("[FS_TASK][Description]: Growing dirent chain table went wrong.\n");
         return STATUS_ERROR;
     }
@@ -123,7 +123,7 @@ static int dir_traversal_mapper(uint32_t owner_pid, dirent_chain_t *dirent_array
     DEBUG_FS_TASK("[FS_TASK][MAPPER]: Copying %d entries to dirents\n", copy_count);
 
     if (copy_count > 0 && dirent_array != NULL) {
-        memcpy(&entry->dirents[base_count], dirent_array, copy_count * sizeof(dirent_chain_t));
+        memcpy(&entry->dirents[base_count], dirent_array, copy_count * sizeof(raw_dirents_t));
     }
 
     entry->dirents_length = base_count + copy_count;
@@ -150,8 +150,8 @@ static dir_traversal_t *dir_get_direction(uint32_t owner_pid) {
 
             /*for (uint32_t j = 0; j < dir_map[i]->dirents_cap; j++) {
                 DEBUG_FS_TASK("[FS_TASK][GET_DIRECTION]: index %d\n", j);
-                DEBUG_FS_TASK("file_cluster %d\n", dir_map[i]->dirents[j].file_cluster);
-                DEBUG_FS_TASK("dir_cluster  %d\n", dir_map[i]->dirents[j].dir_cluster);
+                DEBUG_FS_TASK("base_cluster %d\n", dir_map[i]->dirents[j].base_cluster);
+                DEBUG_FS_TASK("parent_cluster  %d\n", dir_map[i]->dirents[j].parent_cluster);
             }*/
             return dir_map[i];
         }
@@ -163,8 +163,8 @@ static dir_traversal_t *dir_get_direction(uint32_t owner_pid) {
 /**
  * fs_alloc_fd - Creates an fd table entry for an opened file.
  * @param owner_pid: PID of the task opening the file.
- * @param file_cluster: starting cluster of the file.
- * @param dir_cluster: cluster of the parent directory.
+ * @param base_cluster: starting cluster of the file.
+ * @param parent_cluster: cluster of the parent directory.
  * @param size: file size in bytes.
  * @param flags: open flags (such as O_APPEND or O_RDONLY).
  * @param file_attr: FAT32 attribute byte of the entry.
@@ -175,7 +175,7 @@ static dir_traversal_t *dir_get_direction(uint32_t owner_pid) {
  *
  * Return: index of the entry || STATUS_ERROR
  */
-static int fs_alloc_fd(uint32_t owner_pid, uint32_t file_cluster, uint32_t dir_cluster, uint32_t size,
+static int fs_alloc_fd(uint32_t owner_pid, uint32_t base_cluster, uint32_t parent_cluster, uint32_t size,
                        uint32_t flags, uint8_t file_attr) {
     int slot = -1;
 
@@ -197,23 +197,23 @@ static int fs_alloc_fd(uint32_t owner_pid, uint32_t file_cluster, uint32_t dir_c
         return STATUS_ERROR;
     }
 
-    entry->owner_pid    = owner_pid;
-    entry->file_cluster = file_cluster;
-    entry->dir_cluster  = dir_cluster;
-    entry->size         = size;
-    entry->fd           = slot;
-    entry->curr_offset  = 0;
+    entry->owner_pid        = owner_pid;
+    entry->cwd.base_cluster = base_cluster;
+    entry->cwd.parent_cluster  = parent_cluster;
+    entry->cwd.size         = size;
+    entry->fd               = slot;
+    entry->curr_offset      = 0;
 
     if (flags & O_APPEND) {
         entry->curr_offset = size;
     }
 
-    entry->flags = flags;
-    entry->attr  = file_attr;
+    entry->flags          = flags;
+    entry->cwd.attributes = file_attr;
 
     DEBUG_FS_TASK("[FS_TASK][ALLOC_FD]: fd table created\n");
-    DEBUG_FS_TASK("[FS_TASK][ALLOC_FD]: file_cluster: %d\n", file_cluster);
-    DEBUG_FS_TASK("[FS_TASK][ALLOC_FD]: dir_cluster: %d\n", dir_cluster);
+    DEBUG_FS_TASK("[FS_TASK][ALLOC_FD]: base_cluster: %d\n", base_cluster);
+    DEBUG_FS_TASK("[FS_TASK][ALLOC_FD]: parent_cluster: %d\n", parent_cluster);
     DEBUG_FS_TASK("[FS_TASK][ALLOC_FD]: size: %d\n", size);
     DEBUG_FS_TASK("[FS_TASK][ALLOC_FD]: fd: %d\n", slot);
     DEBUG_FS_TASK("[FS_TASK][ALLOC_FD]: current_offset: %d\n", entry->curr_offset);
@@ -241,19 +241,19 @@ static int read(request_table *req) {
         return STATUS_ERROR;
     }
 
-    uint8_t *buf = (uint8_t *)kmalloc(entry->size + 1);
+    uint8_t *buf = (uint8_t *)kmalloc(entry->cwd.size + 1);
     if (buf == NULL) {
         ERROR("[FS_TASK][READ]: buffer unallocated\n");
         return STATUS_ERROR;
     }
 
-    if (fat32_read_file(entry->file_cluster, entry->size, buf) == STATUS_ERROR) {
+    if (fat32_read_file(entry->cwd.base_cluster, entry->cwd.size, buf) == STATUS_ERROR) {
         ERROR("[FS_TASK][READ]: Reading the file did not succeed\n");
         kfree(buf);
         return STATUS_ERROR;
     }
 
-    int cap = req->buffer_size < entry->size ? req->buffer_size : entry->size;
+    int cap = req->buffer_size < entry->cwd.size ? req->buffer_size : entry->cwd.size;
 
     DEBUG_FS_TASK("[FS_TASK][READ]: Capping buffer at index: %d\n", cap);
     buf[cap] = '\0';
@@ -275,8 +275,8 @@ static int read(request_table *req) {
  * Return: STATUS_OK || STATUS_ERROR
  */
 static int open(request_table *req) {
-    uint32_t file_cluster     = 0;
-    uint32_t dir_cluster      = 0;
+    uint32_t base_cluster     = 0;
+    uint32_t parent_cluster      = 0;
     uint32_t file_size        = 0;
     uint8_t file_attr         = 0;
     uint32_t starting_cluster = f32_fs.root_cluster;
@@ -286,7 +286,7 @@ static int open(request_table *req) {
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
     if (map != NULL && map->dirents_length > 0) {
-        starting_cluster = map->dirents[map->dirents_length - 1].file_cluster;
+        starting_cluster = map->dirents[map->dirents_length - 1].base_cluster;
     }
 
     if (req->flags == O_CREAT) {
@@ -298,8 +298,8 @@ static int open(request_table *req) {
         return STATUS_OK;
     }
 
-    if (fat32_find_cluster(starting_cluster, path, &file_cluster,
-                           &dir_cluster, &file_size, dirent_name, &file_attr) == STATUS_ERROR) {
+    if (fat32_find_cluster(starting_cluster, path, &base_cluster,
+                           &parent_cluster, &file_size, dirent_name, &file_attr) == STATUS_ERROR) {
         ERROR("[FS_TASK][OPEN]: Could not find file.\n");
         return STATUS_ERROR;
     }
@@ -309,7 +309,7 @@ static int open(request_table *req) {
         return STATUS_ERROR;
     }
 
-    int fd = fs_alloc_fd(req->caller_pid, file_cluster, dir_cluster, file_size, req->flags, file_attr);
+    int fd = fs_alloc_fd(req->caller_pid, base_cluster, parent_cluster, file_size, req->flags, file_attr);
     if (fd == STATUS_ERROR) {
         ERROR("[FS_TASK][OPEN]: Invalid fd number. Terminating request\n");
         return STATUS_ERROR;
@@ -335,7 +335,7 @@ static int create(request_table *req) {
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
     if (map != NULL && map->dirents_length > 0) {
-        base_directory = map->dirents[map->dirents_length - 1].file_cluster;
+        base_directory = map->dirents[map->dirents_length - 1].base_cluster;
         DEBUG_FS_TASK("[FS_TASK][CREATE]: Using base_directory_cluster: %d\n", base_directory);
     }
 
@@ -376,7 +376,7 @@ static int write(request_table *req) {
         return STATUS_ERROR;
     }
 
-    if (fat32_write_file_at_offset(entry->file_cluster, entry->curr_offset,
+    if (fat32_write_file_at_offset(entry->cwd.base_cluster, entry->curr_offset,
                                    (const uint8_t *)req->buf, req->buffer_size) == STATUS_ERROR) {
         ERROR("[FS_TASK][WRITE]: Could not write to opened file\n");
         return STATUS_ERROR;
@@ -385,20 +385,20 @@ static int write(request_table *req) {
     DEBUG_FS_TASK("[FS_TASK][WRITE]: Write was successful\n");
     if (entry->flags & O_APPEND) {
         entry->curr_offset += req->buffer_size;
-        entry->size += req->buffer_size;
+        entry->cwd.size += req->buffer_size;
     } else {
         entry->curr_offset = req->buffer_size;
-        entry->size        = req->buffer_size;
+        entry->cwd.size    = req->buffer_size;
     }
 
-    if (fat32_update_dirent_size(entry->dir_cluster, entry->file_cluster,
-                                 entry->size) == STATUS_ERROR) {
+    if (fat32_update_dirent_size(entry->cwd.parent_cluster, entry->cwd.base_cluster,
+                                 entry->cwd.size) == STATUS_ERROR) {
         ERROR("[FS_TASK][WRITE]: Could not update file\n");
         return STATUS_ERROR;
     }
 
     DEBUG_FS_TASK("[FS_TASK][WRITE]: current offset %d and size %d\n",
-                  entry->curr_offset, entry->size);
+                  entry->curr_offset, entry->cwd.size);
     return STATUS_OK;
 }
 
@@ -464,7 +464,7 @@ static int handle_backwards_movement(dir_traversal_t *map, request_table *req) {
     req->buffer_size   = copy_len;
 
     DEBUG_FS_TASK("[FS_TASK][FIND]: Moved back to %s, cluster: %d\n",
-                  map->dirents[prev_dir].name, map->dirents[prev_dir].file_cluster);
+                  map->dirents[prev_dir].name, map->dirents[prev_dir].base_cluster);
     return STATUS_OK;
 }
 
@@ -490,12 +490,12 @@ static int find(request_table *req) {
     }
 
     if (map != NULL && map->dirents_length > 0) {
-        starting_cluster = map->dirents[map->dirents_length - 1].file_cluster;
+        starting_cluster = map->dirents[map->dirents_length - 1].base_cluster;
         DEBUG_FS_TASK("[FS_TASK][FIND]: directions found. starting cluster %d\n", starting_cluster);
     }
 
-    uint32_t dirents_len = 0, dirents_cap = FS_INITIAL_DIRENT_CAP * sizeof(dirent_chain_t);
-    dirent_chain_t *dirents = kmalloc(dirents_cap);
+    uint32_t dirents_len = 0, dirents_cap = FS_INITIAL_DIRENT_CAP * sizeof(raw_dirents_t);
+    raw_dirents_t *dirents = kmalloc(dirents_cap);
 
     if (dirents == NULL) {
         ERROR("[FS_TASK][FIND]: Was unable to reserve dirents array from heap.\n");
@@ -520,7 +520,7 @@ static int find(request_table *req) {
 
         DEBUG_FS_TASK("[FS_TASK][FIND]: Increasing dirents size\n");
         dirents_cap          = dirents_cap * 2;
-        dirent_chain_t *temp = krealloc(dirents, dirents_cap * sizeof(*temp));
+        raw_dirents_t *temp = krealloc(dirents, dirents_cap * sizeof(*temp));
         if (temp == NULL) {
             ERROR("[FS_TASK][FIND]: Was unable to realloc dirents\n");
             kfree(dirents);
@@ -627,31 +627,72 @@ static int list(request_table *req) {
         return fs_return_vdir_tasks(req);
     }
 
-    uint32_t base_cluster      = f32_fs.root_cluster;
-    uint32_t read_size         = 0;
+    uint32_t base_cluster = f32_fs.root_cluster;
+    uint32_t dirents_len = 0, dirents_cap = FS_INITIAL_DIRENT_CAP;
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
     if (map != NULL && map->dirents_length > 0) {
-        base_cluster = map->dirents[map->dirents_length - 1].file_cluster;
+        base_cluster = map->dirents[map->dirents_length - 1].base_cluster;
         DEBUG_FS_TASK("[FS_TASK][LIST]: directions found. starting cluster %d\n", base_cluster);
     }
 
-    uint8_t *names_buffer = (uint8_t *)kmalloc(req->buffer_size);
+    raw_dirents_t *dirents = (raw_dirents_t *)kmalloc(dirents_cap * sizeof(raw_dirents_t));
 
-    if (names_buffer == NULL) {
+    if (dirents == NULL) {
         ERROR("[FS_TASK][LIST]: Could not allocate a buffer at this time.\n");
         return STATUS_ERROR;
     }
+    memset(dirents, 0, dirents_cap * sizeof(raw_dirents_t));
 
-    fat32_list_dir(base_cluster, names_buffer, &read_size);
+    while (1) {
+        int status = fat32_list_dir(base_cluster, dirents, &dirents_len, dirents_cap);
 
-    if (read_size > 0) {
-        memcpy(req->buf, names_buffer, read_size);
+        if (status == STATUS_ERROR) {
+            ERROR("[FS_TASK][LIST]: Could not find dirent\n");
+            kfree(dirents);
+            return STATUS_ERROR;
+        } else if (status == STATUS_OK) {
+            if (dirents_len == 0) {
+                ERROR("[FS_TASK][LIST]: Empty dirents chain\n");
+                kfree(dirents);
+                return STATUS_ERROR;
+            }
+            break;
+        }
+
+        DEBUG_FS_TASK("[FS_TASK][LIST]: Increasing dirents size\n");
+        dirents_cap          = dirents_cap * 2;
+        raw_dirents_t *temp = krealloc(dirents, dirents_cap * sizeof(*temp));
+        if (temp == NULL) {
+            ERROR("[FS_TASK][LIST]: Was unable to realloc dirents\n");
+            kfree(dirents);
+            return STATUS_ERROR;
+        }
+
+        dirents = temp;
     }
 
-    req->buffer_size = read_size;
-    kfree(names_buffer);
+    dirents_t *uspace_chain_variant = (dirents_t *)req->buf;
+    uint32_t max_fit                = req->buffer_size / sizeof(dirents_t);
+    uint32_t copy_count             = max_fit > dirents_len ? dirents_len : max_fit;
 
+    for (uint32_t i = 0; i < copy_count; i++) {
+        dirents_t *uentry      = &uspace_chain_variant[i];
+        raw_dirents_t *kentry = &dirents[i];
+
+        uentry->date           = kentry->date;
+        uentry->time           = kentry->time;
+        uentry->attributes     = kentry->attributes;
+        uentry->size           = kentry->size;
+
+        int name_len           = strlen((char *)kentry->name);
+        memcpy(uentry->name, kentry->name, name_len);
+        uentry->name[name_len] = '\0';
+    }
+
+    req->buffer_size = copy_count * sizeof(dirents_t);
+
+    kfree(dirents);
     return STATUS_OK;
 }
 
@@ -705,14 +746,14 @@ static int free(request_table *req) {
 static int delete(request_table *req) {
     DEBUG_FS_TASK("[FS_TASK][DELETE]: Deleting directory entry: %s\n", req->buf);
     uint32_t starting_cluster  = f32_fs.root_cluster;
-    uint32_t out_file_cluster  = 0;
-    uint32_t out_dir_cluster   = 0;
+    uint32_t out_base_cluster  = 0;
+    uint32_t out_parent_cluster   = 0;
     const char *path           = req->buf;
 
     const dir_traversal_t *map = dir_get_direction(req->caller_pid);
 
     if (map != NULL && map->dirents_length > 0) {
-        starting_cluster = map->dirents[map->dirents_length - 1].file_cluster;
+        starting_cluster = map->dirents[map->dirents_length - 1].base_cluster;
         DEBUG_FS_TASK("[FS_TASK][DELETE]: directions found. starting cluster %d\n", starting_cluster);
     }
 
@@ -721,10 +762,10 @@ static int delete(request_table *req) {
             ERROR("[FS_TASK][DELETE]: No target entry to delete\n");
             return STATUS_ERROR;
         }
-        out_file_cluster = map->dirents[map->dirents_length - 1].file_cluster;
-        out_dir_cluster  = map->dirents[map->dirents_length - 1].dir_cluster;
+        out_base_cluster = map->dirents[map->dirents_length - 1].base_cluster;
+        out_parent_cluster  = map->dirents[map->dirents_length - 1].parent_cluster;
 
-        if (fat32_delete_dirent(out_file_cluster, out_dir_cluster) == STATUS_ERROR) {
+        if (fat32_delete_dirent(out_base_cluster, out_parent_cluster) == STATUS_ERROR) {
             ERROR("[FS_TASK][DELETE]: Failed to delete entry.\n");
             return STATUS_ERROR;
         }
@@ -733,7 +774,7 @@ static int delete(request_table *req) {
         return STATUS_OK;
     }
 
-    dirent_chain_t dirents[FS_INITIAL_DIRENT_CAP];
+    raw_dirents_t dirents[FS_INITIAL_DIRENT_CAP];
     uint32_t dirents_len = 0;
 
     if (fat32_find_dirent(starting_cluster, path,
@@ -743,12 +784,12 @@ static int delete(request_table *req) {
         return STATUS_ERROR;
     }
 
-    out_file_cluster = dirents[dirents_len - 1].file_cluster;
-    out_dir_cluster  = dirents[dirents_len - 1].dir_cluster;
-    DEBUG_FS_TASK("[FS_TASK][DELETE]: target file_cluster %d, dir_cluster %d\n",
-                  out_file_cluster, out_dir_cluster);
+    out_base_cluster = dirents[dirents_len - 1].base_cluster;
+    out_parent_cluster  = dirents[dirents_len - 1].parent_cluster;
+    DEBUG_FS_TASK("[FS_TASK][DELETE]: target base_cluster %d, parent_cluster %d\n",
+                  out_base_cluster, out_parent_cluster);
 
-    if (fat32_delete_dirent(out_file_cluster, out_dir_cluster) == STATUS_ERROR) {
+    if (fat32_delete_dirent(out_base_cluster, out_parent_cluster) == STATUS_ERROR) {
         ERROR("[FS_TASK][DELETE]: Failed to delete entry.\n");
         return STATUS_ERROR;
     }
