@@ -122,10 +122,10 @@ static int gui_flush_pixels() {
  * Return: If successful return STATUS_OK || if unsuccessful return STATUS_ERROR.
  */
 static int gui_delete_window(request_table *req) {
-    DEBUG_GUI_TASK("[GUI_TASK][DELETE_WINDOW]: Deleting %d window\n", req->caller_pid);
+    DEBUG_GUI_TASK("[GUI_TASK][DELETE_WINDOW]: Deleting %d window\n", req->target_pid);
 
     for (int i = 0; i < MAX_TASKS; i++) {
-        if (program_windows[i] != NULL && program_windows[i]->owner->pid == req->caller_pid) {
+        if (program_windows[i] != NULL && program_windows[i]->owner->pid == req->target_pid) {
             DEBUG_GUI_TASK("[GUI_TASK][DELETE_WINDOW]: Target found at: %d\n", i);
             pixels_t *entry = program_windows[i];
 
@@ -135,7 +135,7 @@ static int gui_delete_window(request_table *req) {
                 return STATUS_ERROR;
             }
 
-            task_t *target = task_get(req->caller_pid);
+            task_t *target = task_get(req->target_pid);
             if (req->request_type == DELETE && target != NULL && target->state != TASK_DEAD) {
                 if (vmm_free(entry->owner->page_dir, entry->owner->pixaddr, entry->pixel_size) == STATUS_ERROR) {
                     ERROR("[GUI_TASK][DELETE_WINDOW]: Failed to unallocate pixels\n");
@@ -150,7 +150,7 @@ static int gui_delete_window(request_table *req) {
         }
     }
 
-    DEBUG_GUI_TASK("[GUI_TASK][DELETE_WINDOW]: No window found with given %d\n", req->caller_pid);
+    DEBUG_GUI_TASK("[GUI_TASK][DELETE_WINDOW]: No window found with given %d\n", req->target_pid);
     return STATUS_ERROR;
 }
 

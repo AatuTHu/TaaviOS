@@ -35,8 +35,10 @@ int change_directory(const char *path, char *directory_name) {
         return STATUS_ERROR;
     }
 
-    memcpy(directory_name, params->buf, strlen(params->buf));
-    directory_name[strlen(params->buf)] = '\0';
+    if (directory_name != NULL) {
+        directory_name                      = params->buf;
+        directory_name[strlen(params->buf)] = '\0';
+    }
 
     free(params);
     return STATUS_OK;
