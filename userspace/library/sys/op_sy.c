@@ -61,7 +61,7 @@ int release_window() {
 
     gui_params_pack params;
     memset(&params, 0, sizeof(params));
-    params.opcode = FREE;
+    params.opcode = DELETE;
     return sys_conwi(&params);
 }
 

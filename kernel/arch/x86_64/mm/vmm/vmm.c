@@ -103,6 +103,8 @@ int vmm_free(page_directory_t *dir, uint64_t virt, uint64_t size) {
         if (phys_addr != INVALID_PHYSICAL_PAGE) {
             paging_unmap(dir, virt);
             pmm_free(phys_addr);
+        } else {
+            return STATUS_ERROR;
         }
         virt += PAGE_SIZE;
     }

@@ -265,7 +265,7 @@ uint64_t paging_get_phys(page_directory_t *dir, uint64_t virt) {
 
     if ((entry & PAGE_PRESENT) == 0) {
         ERROR("[PAGING][PGP]: No entry found at PML4\n");
-        return 0;
+        return INVALID_PHYSICAL_PAGE;
     }
 
     table = (uint64_t *)phys_to_virt(entry & PAGE_FRAME_MASK);
@@ -274,7 +274,7 @@ uint64_t paging_get_phys(page_directory_t *dir, uint64_t virt) {
 
     if ((entry & PAGE_PRESENT) == 0) {
         ERROR("[PAGING][PGP]: No entry found at PDP\n");
-        return 0;
+        return INVALID_PHYSICAL_PAGE;
     }
 
     table = (uint64_t *)phys_to_virt(entry & PAGE_FRAME_MASK);
@@ -283,7 +283,7 @@ uint64_t paging_get_phys(page_directory_t *dir, uint64_t virt) {
 
     if ((entry & PAGE_PRESENT) == 0) {
         ERROR("[PAGING][PGP]: No entry found at PD\n");
-        return 0;
+        return INVALID_PHYSICAL_PAGE;
     }
 
     if ((entry & PAGE_HUGE) != 0) {
@@ -296,7 +296,7 @@ uint64_t paging_get_phys(page_directory_t *dir, uint64_t virt) {
 
     if ((entry & PAGE_PRESENT) == 0) {
         ERROR("[PAGING][PGP]: No entry found at PT\n");
-        return 0;
+        return INVALID_PHYSICAL_PAGE;
     }
 
     return (entry & PAGE_FRAME_MASK) + (virt & 0xFFF);

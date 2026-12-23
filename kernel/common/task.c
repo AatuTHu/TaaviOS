@@ -157,7 +157,7 @@ int task_destroy(task_t *task) {
         return STATUS_ERROR;
     }
 
-    DEBUG_TASK("[TASK]: Atempting to destroy given task\n");
+    DEBUG_TASK("[TASK]: Attempting to destroy given task\n");
     if (task->task_mode == USER_TASK) {
         if (vmm_free_user_space(task->page_dir) == STATUS_ERROR) {
             ERROR("[TASK]: Failed to free virtual page directory\n");
